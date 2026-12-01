@@ -25,6 +25,9 @@ func recoveryProfile(doc *types.Config, n cluster.Node) {
 		"infestation-join.service":              {service, "infestation-membership.service", "infestation-bootstrap.timer"},
 	}
 	for _, u := range doc.Systemd.Units {
+		if u.Name == "infestation-kine.service" {
+			next["infestation-join.service"] = append(next["infestation-join.service"], u.Name)
+		}
 		if u.Name == "infestation-instance-identity.service" {
 			next["infestation-helper-build.service"] = []string{u.Name}
 		}

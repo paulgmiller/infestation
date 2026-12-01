@@ -220,13 +220,16 @@ func TestSharedScaleSetProfileBuildsIdentityBeforeEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := ignition.Bootstrap{HelperSourceCommit: strings.Repeat("a", 40), JoinBundle: bundle, Credential: credential, TailscaleAuthKey: "tskey-auth-TEST", ScaleSet: &nodebootstrap.ScaleSet{Name: "pool", Group: "pool-rg", Location: "westus2", Initialize: true}}
+	b := ignition.Bootstrap{StandaloneKine: true, HelperSourceCommit: strings.Repeat("a", 40), JoinBundle: bundle, Credential: credential, TailscaleAuthKey: "tskey-auth-TEST", ScaleSet: &nodebootstrap.ScaleSet{Name: "pool", Group: "pool-rg", Location: "westus2", Initialize: true}}
 	doc, err := ignition.Render(c, c.Nodes[0], state, token, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(doc)
-	if len(raw) > 65535 {
+	raw, _ := json.MarshalIndent(doc, "", "  ")
+	if !strings.Contains(string(raw), "--endpoint postgres://kine@127.0.0.1:26257/kubernetes?sslmode=verify-full") {
+		t.Fatal("shared founder profile must connect standalone Kine to the local CockroachDB service")
+	}
+	if len(raw)+1 > 65535 {
 		t.Fatalf("shared profile exceeds Azure customData limit: %d", len(raw))
 	}
 	identity, dependency, dynamicAddress := false, false, false

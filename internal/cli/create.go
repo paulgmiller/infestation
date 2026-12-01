@@ -16,6 +16,7 @@ func (p provider) create() *cobra.Command {
 	f.StringVar(&o.Domain, "tailnet-domain", "", "tailnet MagicDNS domain (default: discover from local running Tailscale)")
 	f.StringVar(&o.AuthKey, "tailscale-auth-key", "", "tag:roach auth key (default: TAILSCALE_AUTH_KEY)")
 	f.StringVar(&o.AuthKeyFile, "tailscale-auth-key-file", "", "private auth key file")
+	f.BoolVar(&o.StandaloneKine, "standalone-kine", false, "run the pinned standalone Kine build on API servers")
 	f.StringVar(&o.HelperSourceRef, "helper-source-ref", ignition.DefaultHelperSourceRef, "helper source branch, tag or commit; resolved once before provisioning")
 	f.StringVar(&o.HelperBuilderImage, "helper-builder-image", ignition.DefaultHelperBuilderImage, "pinned multiarchitecture Go builder")
 	f.DurationVar(&o.Wait, "wait", 0, "readiness deadline; 0 returns after provisioning; requires workstation tailnet access")

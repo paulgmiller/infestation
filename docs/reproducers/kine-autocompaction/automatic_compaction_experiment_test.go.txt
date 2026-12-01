@@ -1,0 +1,39 @@
+package etcd3
+
+import (
+ "context"
+ "fmt"
+ "sync"
+ "sync/atomic"
+ "testing"
+ "time"
+
+ "github.com/k3s-io/kine/pkg/testserver"
+)
+
+// Local experiment: exercise the upstream adapter under sustained writes.
+func TestAutomaticCompactionCockroachSoak(t *testing.T) {
+ client := testserver.RunEtcd(t, nil).Client
+ ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+ defer cancel()
+ var writes atomic.Int64
+ var wg sync.WaitGroup
+ errs := make(chan error, 4)
+ for writer := 0; writer < 4; writer++ {
+  wg.Go(func() {
+   for i := 0; ctx.Err() == nil; i++ {
+    _, err := client.Put(ctx, fmt.Sprintf("/experiment/%d/%d", writer, i%64), fmt.Sprintf("%d", i))
+    if err != nil {
+     if ctx.Err() == nil { errs <- err }
+     return
+    }
+    writes.Add(1)
+   }
+  })
+ }
+ wg.Wait()
+ close(errs)
+ for err := range errs { t.Errorf("write: %v", err) }
+ t.Logf("completed writes=%d", writes.Load())
+ if writes.Load() < 100 { t.Fatal("insufficient workload") }
+}

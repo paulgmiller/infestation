@@ -20,6 +20,7 @@ func proxmoxCommand() *cobra.Command {
 	f.StringVar(&o.BaseImage, "base-image", "", "trusted never-booted standalone Flatcar QEMU qcow2; otherwise download pinned image")
 	f.StringVar(&o.Domain, "tailnet-domain", "", "tailnet MagicDNS domain (default: discover locally)")
 	f.StringVar(&o.AuthKeyFile, "tailscale-auth-key-file", "", "private tag:roach enrollment key file (or set TAILSCALE_AUTH_KEY)")
+	f.BoolVar(&o.StandaloneKine, "standalone-kine", false, "run the pinned standalone Kine build on API servers")
 	f.StringVar(&o.HelperSourceRef, "helper-source-ref", ignition.DefaultHelperSourceRef, "helper source branch, tag or commit; resolved once")
 	f.StringVar(&o.HelperBuilderImage, "helper-builder-image", ignition.DefaultHelperBuilderImage, "pinned multiarchitecture Go builder")
 	f.StringVar(&o.Host, "host", "", "stable Proxmox physical host label")

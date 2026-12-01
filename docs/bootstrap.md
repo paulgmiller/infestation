@@ -186,3 +186,18 @@ The [mixed test](mixed-cluster.md) exercised the distributed topology after
 repairs. The independent two-call flow has not been VM-tested. Fresh unattended
 provisioning, initializer replacement, lost-marker and
 quorum-loss recovery remain outstanding in [TODO.md](../TODO.md).
+
+## Standalone Kine socket verification
+
+On December 1, 2026, stock K3s `v1.37.1+k3s1` and the pinned Kine
+`2a58be55e8e4e18f23f68b5b99b95698739e36f7` passed an isolated container
+test. The amd64 source build used the profile’s pinned builder, with a
+temporary install directory and a builder UID matching its owner. The binary
+reported the expected Git revision, and a second invocation reused the cached
+build. K3s reached `/readyz` over its API and created a ConfigMap using
+`unix:///run/infestation-kine/kine.sock` as its datastore. The socket had
+mode `0600`. After restarting only Kine, K3s read the original value and
+updated the ConfigMap. This transport test used a disposable SQLite file
+behind Kine. The generated VM profiles use CockroachDB with verified TLS.
+Fresh VM bootstrap, cross-server reads and offline reboot with this option
+still need live verification.

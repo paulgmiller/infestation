@@ -73,42 +73,10 @@ func helperBuildProfile(doc *types.Config, b Bootstrap) error {
 	if b.LocalHelper != "" {
 		return fmt.Errorf("choose a helper source build or an embedded helper")
 	}
-	image := b.HelperBuilderImage
-	if image == "" {
-		image = DefaultHelperBuilderImage
+	script, err := guestBuildScript(b.HelperSourceCommit, b.HelperBuilderImage, helperRepository, "infestation-node", "helper", "./cmd/infestation-node")
+	if err != nil {
+		return err
 	}
-	if !builderImagePattern.MatchString(image) {
-		return fmt.Errorf("helper builder must be a versioned official golang bookworm image, optionally digest pinned")
-	}
-	// The builder sees only a fresh output directory, never host credentials or
-	// Docker's socket. Compile natively: the multiarch image selects the host ISA.
-	script := fmt.Sprintf(`#!/bin/sh
-set -eu
-umask 077
-install -d -m 0755 /opt/infestation
-identity='%s %s'
-if test -x /opt/infestation/infestation-node && test -f /opt/infestation/helper-build.identity && test "$(cat /opt/infestation/helper-build.identity)" = "$identity" && (cd /opt/infestation && sha256sum -c --status helper-build.sha256); then
-  exit 0
-fi
-stage=$(mktemp -d /opt/infestation/.helper-build-XXXXXX)
-trap 'rm -rf "$stage"' EXIT
-/usr/bin/docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$stage,dst=/out" --env CGO_ENABLED=0 --env GOTOOLCHAIN=local --env GIT_TERMINAL_PROMPT=0 %s /bin/sh -ec '
-  mkdir /tmp/source
-  cd /tmp/source
-  git init -q
-  git fetch -q --depth=1 %s %s
-  git checkout -q --detach FETCH_HEAD
-  test "$(git rev-parse HEAD)" = "%s"
-  go build -mod=readonly -p=2 -trimpath -o /out/infestation-node ./cmd/infestation-node
-'
-test -s "$stage/infestation-node"
-chmod 0755 "$stage/infestation-node"
-mv "$stage/infestation-node" /opt/infestation/infestation-node
-(cd /opt/infestation && sha256sum infestation-node > "$stage/helper-build.sha256")
-printf '%%s\n' "$identity" > "$stage/helper-build.identity"
-mv "$stage/helper-build.sha256" /opt/infestation/helper-build.sha256
-mv "$stage/helper-build.identity" /opt/infestation/helper-build.identity
-`, b.HelperSourceCommit, image, image, helperRepository, b.HelperSourceCommit, b.HelperSourceCommit)
 	doc.Storage.Files = append(doc.Storage.Files, File("/opt/infestation/build-helper", []byte(script), 0755))
 	unit := `[Unit]
 Description=Build Infestation node helper from pinned source in a Go container
@@ -147,4 +115,45 @@ func HelperBuildIdentity(commit, image string) string {
 		image = DefaultHelperBuilderImage
 	}
 	return strings.Join([]string{commit, image}, " ")
+}
+
+func guestBuildScript(commit, image, repository, binary, name, pkg string) (string, error) {
+	if image == "" {
+		image = DefaultHelperBuilderImage
+	}
+	if !builderImagePattern.MatchString(image) {
+		return "", fmt.Errorf("source builder must be a versioned official golang bookworm image, optionally digest pinned")
+	}
+	// The builder sees only a fresh output directory, never host credentials or
+	// Docker's socket. Compile natively: the multiarch image selects the host ISA.
+	return strings.NewReplacer(
+		"@commit@", commit, "@image@", image, "@repository@", repository,
+		"@binary@", binary, "@name@", name, "@package@", pkg,
+	).Replace(`#!/bin/sh
+set -eu
+umask 077
+install -d -m 0755 /opt/infestation
+identity='@commit@ @image@'
+if test -x /opt/infestation/@binary@ && test -f /opt/infestation/@name@-build.identity && test "$(cat /opt/infestation/@name@-build.identity)" = "$identity" && (cd /opt/infestation && sha256sum -c --status @name@-build.sha256); then
+  exit 0
+fi
+stage=$(mktemp -d /opt/infestation/.@name@-build-XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+/usr/bin/docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$stage,dst=/out" --env CGO_ENABLED=0 --env GOTOOLCHAIN=local --env GIT_TERMINAL_PROMPT=0 @image@ /bin/sh -ec '
+  mkdir /tmp/source
+  cd /tmp/source
+  git init -q
+  git fetch -q --depth=1 @repository@ @commit@
+  git checkout -q --detach FETCH_HEAD
+  test "$(git rev-parse HEAD)" = "@commit@"
+  go build -mod=readonly -p=2 -trimpath -o /out/@binary@ @package@
+'
+test -s "$stage/@binary@"
+chmod 0755 "$stage/@binary@"
+mv "$stage/@binary@" /opt/infestation/@binary@
+(cd /opt/infestation && sha256sum @binary@ > "$stage/@name@-build.sha256")
+printf '%s\n' "$identity" > "$stage/@name@-build.identity"
+mv "$stage/@name@-build.sha256" /opt/infestation/@name@-build.sha256
+mv "$stage/@name@-build.identity" /opt/infestation/@name@-build.identity
+`), nil
 }

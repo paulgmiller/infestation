@@ -17,6 +17,7 @@ import (
 type Bootstrap struct {
 	ScaleSet                               *nodebootstrap.ScaleSet
 	JoinBundle                             []byte // private leaf credentials/token; never CA/admin signing keys
+	StandaloneKine                         bool
 	HelperSourceCommit, HelperBuilderImage string
 	// Render-only secret: never serialize into the node's bootstrap inventory.
 	TailscaleAuthKey          string `json:"-"`
