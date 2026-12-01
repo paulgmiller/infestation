@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,11 +38,13 @@ type Options struct {
 	Autostart                                                       bool   // create: enable saved policy before initial start
 	resumeOnly                                                      bool   // host boot: recheck saved intent under the lifecycle lock
 	profile                                                         []byte // private rendered cluster profile; never persisted in metadata
+	directEndpoint                                                  netip.AddrPort
 	MemoryMiB                                                       int
 }
 type machine struct {
 	Name, BaseImage, Accel, Network string
-	MemoryMiB                       int `json:"memoryMiB,omitempty"`
+	MemoryMiB                       int             `json:"memoryMiB,omitempty"`
+	DirectEndpoint                  *netip.AddrPort `json:"directEndpoint,omitempty"`
 }
 
 func DefaultStateDir() string {
@@ -255,7 +258,11 @@ func Create(ctx context.Context, o Options, out io.Writer) error {
 	if err = os.Chmod(disk, 0600); err != nil {
 		return err
 	}
-	if err = fsutil.WriteJSON(filepath.Join(dir, "machine.json"), machine{Name: o.Name, BaseImage: base, Accel: o.Accel, Network: o.Network, MemoryMiB: o.MemoryMiB}); err != nil {
+	m := machine{Name: o.Name, BaseImage: base, Accel: o.Accel, Network: o.Network, MemoryMiB: o.MemoryMiB}
+	if o.directEndpoint.IsValid() {
+		m.DirectEndpoint = &o.directEndpoint
+	}
+	if err = fsutil.WriteJSON(filepath.Join(dir, "machine.json"), m); err != nil {
 		return err
 	}
 	if o.Autostart {
@@ -274,6 +281,8 @@ func arguments(dir string, m machine) []string {
 	netdev := "user,id=egress"
 	if m.Network == "passt" {
 		netdev = "passt,id=egress,tcp-ports=none,udp-ports=none"
+	} else if m.DirectEndpoint != nil {
+		netdev += fmt.Sprintf(",hostfwd=udp:%s-10.0.2.15:%d", m.DirectEndpoint, tailnet.TransportPort)
 	}
 	memory := m.MemoryMiB
 	if memory == 0 {
@@ -364,6 +373,17 @@ func startQEMULocked(ctx context.Context, o Options, dir string, m machine, out 
 	if err := clearStaleStartSocket(ctx, dir); err != nil {
 		return err
 	}
+	if m.DirectEndpoint != nil {
+		if m.Network != "" && m.Network != "slirp" {
+			return fmt.Errorf("Tailscale LAN forwarding requires SLIRP")
+		}
+		if !validDirectIP(m.DirectEndpoint.Addr()) || m.DirectEndpoint.Port() < 1024 {
+			return fmt.Errorf("invalid saved Tailscale LAN endpoint")
+		}
+		if err := checkDirectBind(*m.DirectEndpoint); err != nil {
+			return fmt.Errorf("cannot bind saved Tailscale LAN endpoint %s: %w", m.DirectEndpoint, err)
+		}
+	}
 	for _, name := range []string{"console.log", "enrollment.json", "netcheck.json", "access.json", "diagnostics.json"} {
 		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 		if err != nil {
@@ -376,9 +396,16 @@ func startQEMULocked(ctx context.Context, o Options, dir string, m machine, out 
 	}
 	result := executil.OSRunner{}.Run(ctx, "qemu-system-x86_64", arguments(dir, m)...)
 	if err = result.Err("start QEMU"); err != nil {
+		if m.DirectEndpoint != nil {
+			return fmt.Errorf("start VM with saved Tailscale UDP forward %s: %w", m.DirectEndpoint, err)
+		}
 		return err
 	}
-	fmt.Fprintln(out, "VM started:", o.Name, "(outbound-only networking)")
+	if m.DirectEndpoint != nil {
+		fmt.Fprintf(out, "VM started: %s (Tailscale UDP forward %s)\n", o.Name, m.DirectEndpoint)
+	} else {
+		fmt.Fprintln(out, "VM started:", o.Name, "(outbound-only networking)")
+	}
 	fmt.Fprintln(out, "Private state:", dir)
 	if o.Wait == 0 {
 		return nil
@@ -501,6 +528,9 @@ func Status(ctx context.Context, o Options, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "VM:", m.Name, status.Status)
+	if m.DirectEndpoint != nil {
+		fmt.Fprintln(out, "Tailscale UDP forward:", m.DirectEndpoint)
+	}
 	s, err := enrollment(dir, m.Name)
 	if err != nil {
 		fmt.Fprintln(out, "Enrollment not confirmed")

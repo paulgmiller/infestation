@@ -32,6 +32,8 @@ type ClusterOptions struct {
 	Provider                                      string
 	SSHTarget, SSHStateDir                        string
 	Host, Site                                    string
+	DirectLANIP, DirectUDPPorts                   string
+	directEndpoints                               map[string]netip.AddrPort
 	Size                                          int
 	Agent                                         bool
 	Init                                          bool
@@ -88,6 +90,21 @@ func CreateCluster(ctx context.Context, o ClusterOptions, out io.Writer) error {
 	}
 	if o.Size < 1 || o.Size > 32 {
 		return fmt.Errorf("--size must be between 1 and 32")
+	}
+	if (o.DirectLANIP != "" || o.DirectUDPPorts != "") && (o.Provider != "qemu" || o.SSHTarget != "") {
+		return fmt.Errorf("direct LAN forwarding requires local QEMU creation")
+	}
+	if o.DirectLANIP == "auto" {
+		ip, err := discoverDirectLANIP(ctx)
+		if err != nil {
+			return err
+		}
+		o.DirectLANIP = ip.String()
+		fmt.Fprintln(out, "Tailscale LAN address from default route:", ip)
+	}
+	directIP, firstPort, lastPort, err := directLANSettings(o.DirectLANIP, o.DirectUDPPorts)
+	if err != nil {
+		return err
 	}
 	if o.Provider == "azure" {
 		in, err := (azureconfig.Inputs{Region: o.AzureLocation, SKU: o.AzureVMSize}).Defaults()
@@ -154,10 +171,7 @@ func CreateCluster(ctx context.Context, o ClusterOptions, out io.Writer) error {
 			}
 		}
 	}
-	if err := prepareCluster(ctx, o, dir, c, out); err != nil {
-		return err
-	}
-	if err := provider.Create(ctx, preparedComputeGroup(o, dir, base, c.Nodes), out); err != nil {
+	if err := createPreparedCluster(ctx, o, dir, base, c, provider, directIP, firstPort, lastPort, out); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "Provider state:", dir)
@@ -169,6 +183,28 @@ func CreateCluster(ctx context.Context, o ClusterOptions, out io.Writer) error {
 		return WaitCluster(ctx, o.Options, out)
 	}
 	return nil
+}
+
+func createPreparedCluster(ctx context.Context, o ClusterOptions, dir, base string, c cluster.Config, provider ComputeProvider, ip netip.Addr, firstPort, lastPort int, out io.Writer) error {
+	if ip.IsValid() {
+		root := filepath.Dir(dir)
+		if err := os.MkdirAll(root, 0700); err != nil {
+			return err
+		}
+		lock, err := lockMachine(root)
+		if err != nil {
+			return fmt.Errorf("reserve QEMU LAN ports: %w", err)
+		}
+		defer lock.Close()
+		o.directEndpoints, err = allocateDirectEndpoints(root, ip, firstPort, lastPort, c.Nodes)
+		if err != nil {
+			return err
+		}
+	}
+	if err := prepareCluster(ctx, o, dir, c, out); err != nil {
+		return err
+	}
+	return provider.Create(ctx, preparedComputeGroup(o, dir, base, c.Nodes), out)
 }
 
 func groupProvider(dir string) (string, error) {
@@ -189,7 +225,7 @@ func prepareCluster(ctx context.Context, o ClusterOptions, dir string, c cluster
 	if err != nil {
 		return err
 	}
-	b := ignition.Bootstrap{HelperBuilderImage: o.HelperBuilderImage, TailscaleAuthKey: key}
+	b := ignition.Bootstrap{HelperBuilderImage: o.HelperBuilderImage, TailscaleAuthKey: key, TailscaleEndpoints: o.directEndpoints}
 	if o.Provider == "azure" {
 		b.ScaleSet = &nodebootstrap.ScaleSet{Name: o.Name, Group: o.Name + "-rg", Location: o.AzureLocation, Initialize: o.Init}
 	}

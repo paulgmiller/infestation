@@ -40,12 +40,26 @@ func tailnetProfile(doc *types.Config, c cluster.Config, n cluster.Node, options
 		}
 		doc.Storage.Files = append(doc.Storage.Files, File("/opt/infestation/infestation-node", helper, 0755))
 	}
+	flags := ""
+	if endpoint, ok := options[0].TailscaleEndpoints[n.Name]; ok {
+		const configPath = "/etc/infestation/tailscaled.json"
+		config, err := json.Marshal(struct {
+			Version         string
+			Locked          bool
+			StaticEndpoints []string
+		}{"alpha0", false, []string{endpoint.String()}})
+		if err != nil {
+			return err
+		}
+		doc.Storage.Files = append(doc.Storage.Files, File(configPath, config, 0600))
+		flags = "--config=" + configPath
+	}
 	doc.Storage.Files = append(doc.Storage.Files,
 		File(tailnet.AuthPath, []byte(keyText+"\n"), 0600),
 		File("/etc/rancher/k3s/vpn-auth", []byte("name=tailscale,joinKey=host-managed-no-enrollment\n"), 0600),
 		File("/etc/sysctl.d/70-infestation-tailnet.conf", []byte("net.ipv4.ip_forward=1\nnet.bridge.bridge-nf-call-iptables=1\n"), 0644),
 		File("/etc/modules-load.d/70-infestation-tailnet.conf", []byte("br_netfilter\n"), 0644),
-		File("/etc/default/tailscaled", []byte("PORT=41641\nFLAGS=\n"), 0644))
+		File("/etc/default/tailscaled", []byte(fmt.Sprintf("PORT=%d\nFLAGS=%s\n", tailnet.TransportPort, flags)), 0644))
 	settings, _ := json.Marshal(tailnet.Config{Name: n.Name, DNSName: c.NodeAddress(n), Server: !n.Worker()})
 	doc.Storage.Files = append(doc.Storage.Files, File(tailnet.ConfigPath, settings, 0600))
 	url := fmt.Sprintf("https://extensions.flatcar.org/extensions/tailscale-%s-%s.raw", c.Tailscale.Version, c.Architecture)

@@ -3,12 +3,14 @@ package ignition
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	config "github.com/coreos/ignition/v2/config/v3_3"
+	"github.com/coreos/ignition/v2/config/v3_3/types"
 	"github.com/paulgmiller/infestation/internal/cluster"
 	"github.com/paulgmiller/infestation/internal/pki"
 	"github.com/paulgmiller/infestation/internal/testutil"
@@ -170,4 +172,43 @@ func TestTailnetProfilesKeepHostsIndependentAndUseNativeBackend(t *testing.T) {
 			t.Fatal("tailscaled not enabled")
 		}
 	}
+}
+
+func TestDirectLANTailscaleProfile(t *testing.T) {
+	c := testutil.Config()
+	c.DiscoverPeers = true
+	c.CockroachStorage = "persistent"
+	c.Tailscale = &cluster.Tailscale{Version: "v1.104.2", Domain: "example.ts.net", SSH: true}
+	node := c.Nodes[1]
+	endpoint := netip.MustParseAddrPort("192.168.1.20:42000")
+	doc, err := Render(c, node, t.TempDir(), "", Bootstrap{
+		HelperSourceCommit: strings.Repeat("a", 40),
+		TailscaleAuthKey:   "tskey-auth-TEST",
+		TailscaleEndpoints: map[string]netip.AddrPort{node.Name: endpoint},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(doc types.Config) {
+		t.Helper()
+		if got := profileScript(t, doc, "/etc/default/tailscaled"); got != "PORT=41641\nFLAGS=--config=/etc/infestation/tailscaled.json\n" {
+			t.Fatalf("unexpected daemon flags %q", got)
+		}
+		if got := profileScript(t, doc, "/etc/infestation/tailscaled.json"); got != `{"Version":"alpha0","Locked":false,"StaticEndpoints":["192.168.1.20:42000"]}` {
+			t.Fatalf("unexpected daemon config %q", got)
+		}
+	}
+	check(doc)
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := ReprovisionMemory(raw, "768MiB", "256MiB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(replacement, &doc); err != nil {
+		t.Fatal(err)
+	}
+	check(doc)
 }

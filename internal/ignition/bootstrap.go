@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 )
 
 type Bootstrap struct {
+	TailscaleEndpoints                     map[string]netip.AddrPort `json:"-"`
 	ScaleSet                               *nodebootstrap.ScaleSet
 	JoinBundle                             []byte // private leaf credentials/token; never CA/admin signing keys
 	HelperSourceCommit, HelperBuilderImage string

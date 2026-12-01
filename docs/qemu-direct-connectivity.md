@@ -1,10 +1,32 @@
 # Improving direct Tailscale connections for QEMU VMs
 
+## Use with new local VMs
+
+Add `--direct-lan-ip auto` to your normal `infestation vm create` command.
+This uses the source address of the eligible IPv4 default route with the lowest
+metric in the host's main routing table. It skips loopback, Tailscale and
+link-down routes. Supply an explicit host LAN address, such as
+`--direct-lan-ip 192.168.1.20`, when auto selection is ambiguous or the route
+has no usable source address. Auto runs during creation and the result is saved
+for subsequent starts. The default UDP search range is 42000–42031. Set `--direct-udp-ports FIRST-LAST` to use another range.
+Creation prints each assigned host endpoint. Allow the assigned UDP ports in
+the host firewall for the intended LAN peers. The guest continues to listen on
+UDP 41641. See [QEMU user-mode networking](https://www.qemu.org/docs/master/system/devices/net.html#using-the-user-mode-network-stack).
+
+Allocation skips ports in use and saved assignments for retained disks within
+the same state root. Use distinct port ranges for different state roots on the
+same host if their VMs may be stopped. Start and autostart reuse the saved
+endpoint and report bind failures. A host address change requires operator
+attention. Tailscale retains NAT traversal and relay fallback. This opt-in
+currently applies to new VMs on the local compute host. The local tests cover
+port allocation, QEMU arguments, and profile generation. The live acceptance
+matrix below still needs a canary.
+
 ## Recommendation
 
-Add an opt-in QEMU mode that forwards one host UDP port per VM to the guest's
+The opt-in QEMU mode forwards one host UDP port per VM to the guest's
 Tailscale listener and advertises the corresponding host LAN endpoint from that
-guest. Keep SLIRP isolation, ordinary Tailscale NAT traversal and relay fallback.
+guest. It retains SLIRP isolation, Tailscale NAT traversal and relay fallback.
 This targets direct connections between VMs on reachable LAN hosts without
 requiring changes to the home router.
 
@@ -13,23 +35,14 @@ endpoint discovery and removes QEMU's user-mode NAT from the packet path, but
 needs host network setup and a guest firewall to preserve Tailscale as the only
 way into applications. It should not become the default for this requirement.
 
-These are proposed changes, not implemented behavior. Creating this document
-does not change or restart any VM. The cluster must continue to work across
-independent networks; a local direct path is an optimization, not a new shared
-underlay requirement.
+The cluster continues to support independent networks. The LAN candidate
+gives peers another way to establish a direct path when they can reach it.
 
-## Current behavior and observed limits
+## Default behavior and earlier observations
 
-Cluster QEMU creation selects SLIRP in
-[`internal/vm/provider.go`](../internal/vm/provider.go). QEMU arguments in
-[`internal/vm/vm.go`](../internal/vm/vm.go) use `user,id=egress`, without host
-forwards. The experimental passt path explicitly disables inbound TCP and UDP
-forwards; merely changing the backend name does not establish reachability.
-
-[`internal/ignition/tailnet.go`](../internal/ignition/tailnet.go) configures a
-guest Tailscale listener on UDP 41641. Current host metadata records the network
-backend, but has no saved bind address, forwarded port or advertised endpoint.
-The tests currently require the absence of host forwards and TAP interfaces.
+Without the opt-in flag, cluster QEMU creation uses `user,id=egress` without
+host forwards. The experimental passt path disables inbound TCP and UDP
+forwards.
 
 In the preceding read-only investigation, beeback-0 had guest address
 `10.0.2.15/24` and gateway `10.0.2.2`. Its Tailscale netcheck reported UDP working,
