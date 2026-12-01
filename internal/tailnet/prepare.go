@@ -19,6 +19,7 @@ import (
 
 const ConfigPath = "/etc/infestation/tailnet.json"
 const AuthPath = "/etc/infestation/tailscale-authkey"
+const TransportPort = 41641
 const K3sPath = "/etc/rancher/k3s/config.yaml"
 
 type Config struct {
