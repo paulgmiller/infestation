@@ -6,7 +6,7 @@ import (
 	"github.com/coreos/ignition/v2/config/v3_3/types"
 )
 
-const kineCommit = "997e8b40fadefd844989238a2fc2f05287e82f84"
+const kineCommit = "f67e18bb6028381cd135fe082a79609e21bd8b2d"
 const kineSocket = "unix:///run/infestation-kine/kine.sock"
 
 func standaloneKineProfile(doc *types.Config, endpoint, builder string, enroll bool) error {
