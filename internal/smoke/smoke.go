@@ -4,11 +4,13 @@ package smoke
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
-	"github.com/google/uuid"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/paulgmiller/infestation/internal/executil"
 	"github.com/paulgmiller/infestation/internal/fsutil"
@@ -32,6 +34,14 @@ func safeName(original string) string {
 	return value + "-" + fmt.Sprintf("%x", sum[:6])
 }
 
+func webName(node, runID string) string {
+	name := "web-" + node
+	if runID != "" {
+		name += "-" + runID
+	}
+	return safeName(name)
+}
+
 func manifest(input []Node, runID string) (map[string]any, []string) {
 	nodes := append([]Node{}, input...)
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
@@ -42,7 +52,7 @@ func manifest(input []Node, runID string) (map[string]any, []string) {
 		if runID != "" {
 			labels["infestation.io/run"] = runID
 		}
-		meta := map[string]any{"name": safeName("web-" + n.Name), "namespace": Namespace, "labels": labels}
+		meta := map[string]any{"name": webName(n.Name, runID), "namespace": Namespace, "labels": labels}
 		container := map[string]any{"name": "web", "image": "busybox:1.37.0", "command": []string{"sh", "-ec", fmt.Sprintf("mkdir -p /www; echo %s > /www/index.html; exec httpd -f -p 8080 -h /www", n.Name)}, "readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/", "port": 8080}}, "resources": map[string]any{"requests": map[string]string{"cpu": "10m", "memory": "16Mi"}, "limits": map[string]string{"memory": "64Mi"}}}
 		docs = append(docs, map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": map[string]any{"nodeName": n.Name, "containers": []any{container}}}, map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": meta, "spec": map[string]any{"selector": labels, "ports": []any{map[string]int{"port": 8080, "targetPort": 8080}}}})
 	}
@@ -57,7 +67,7 @@ func manifest(input []Node, runID string) (map[string]any, []string) {
 			}
 			name = safeName(name)
 			jobs = append(jobs, name)
-			command := fmt.Sprintf("nslookup kubernetes.default.svc.cluster.local; test \"$(wget -qO- -T 15 http://%s.%s.svc.cluster.local:8080)\" = %s; echo 'PASS: %s to %s, DNS and cross-node service HTTP'", safeName("web-"+to.Name), Namespace, to.Name, from.Name, to.Name)
+			command := fmt.Sprintf("nslookup kubernetes.default.svc.cluster.local; test \"$(wget -qO- -T 15 http://%s.%s.svc.cluster.local:8080)\" = %s; echo 'PASS: %s to %s, DNS and cross-node service HTTP'", webName(to.Name, runID), Namespace, to.Name, from.Name, to.Name)
 			docs = append(docs, map[string]any{"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]any{"name": name, "namespace": Namespace}, "spec": map[string]any{"ttlSecondsAfterFinished": 3600, "backoffLimit": 3, "template": map[string]any{"spec": map[string]any{"nodeName": from.Name, "restartPolicy": "Never", "containers": []any{map[string]any{"name": "check", "image": "busybox:1.37.0", "command": []string{"sh", "-ec", command}, "resources": map[string]any{"requests": map[string]string{"cpu": "10m", "memory": "16Mi"}, "limits": map[string]string{"memory": "64Mi"}}}}}}}})
 		}
 	}
@@ -78,25 +88,50 @@ func Run(ctx context.Context, runner executil.Runner, state, kubeconfig string, 
 	if err := fsutil.WriteJSON(filepath.Join(state, "nodes-"+runID+".json"), nodes); err != nil {
 		return err
 	}
-	path := filepath.Join(state, "smoke-"+runID+".json")
-	if err := fsutil.WriteJSON(path, doc); err != nil {
+	// Write both phases before deploying anything so failures preserve the exact inputs.
+	items := doc["items"].([]any)
+	webPath := filepath.Join(state, "smoke-web-"+runID+".json")
+	clientPath := filepath.Join(state, "smoke-clients-"+runID+".json")
+	webEnd := 1 + 2*len(nodes)
+	doc["items"] = items[:webEnd]
+	if err := fsutil.WriteJSON(webPath, doc); err != nil {
 		return err
+	}
+	doc["items"] = items[webEnd:]
+	if err := fsutil.WriteJSON(clientPath, doc); err != nil {
+		return err
+	}
+	kubectl := func(ctx context.Context, args ...string) executil.Result {
+		return runner.Run(ctx, "kubectl", kubectlArgs(kubeconfig, args...)...)
 	}
 	run := func(args ...string) error {
-		return runner.Run(ctx, "kubectl", kubectlArgs(kubeconfig, args...)...).Err("connectivity smoke test")
+		return kubectl(ctx, args...).Err("connectivity smoke test")
 	}
-	if err := run("apply", "-f", path); err != nil {
+	if err := run("apply", "-f", webPath); err != nil {
 		return err
 	}
-	if err := run("-n", Namespace, "wait", "--for=condition=Ready", "pod", "-l", "app=infestation-smoke-web,infestation.io/run="+runID, "--timeout=180s"); err != nil {
+	if snapshot, err := waitForEndpoints(ctx, kubectl, nodes, runID); err != nil {
+		if snapshot != "" {
+			path := filepath.Join(state, "smoke-endpoints-"+runID+".json")
+			if saveErr := fsutil.WriteFile(path, []byte(snapshot), 0600); saveErr != nil {
+				return errors.Join(err, fmt.Errorf("save endpoint snapshot %s: %w", path, saveErr))
+			}
+		}
+		return err
+	}
+	if err := run("apply", "-f", clientPath); err != nil {
 		return err
 	}
 	for _, job := range jobs {
-		if err := run("-n", Namespace, "wait", "--for=condition=complete", "job/"+job, "--timeout=180s"); err != nil {
-			return err
-		}
-		if err := run("-n", Namespace, "logs", "-l", "job-name="+job, "--all-containers", "--prefix"); err != nil {
-			return err
+		waitErr := run("-n", Namespace, "wait", "--for=condition=complete", "job/"+job, "--timeout=180s")
+		logs := kubectl(ctx, "-n", Namespace, "logs", "-l", "job-name="+job, "--all-containers", "--prefix")
+		if waitErr != nil || logs.Code != 0 {
+			path := filepath.Join(state, job+".log")
+			saveErr := fsutil.WriteFile(path, []byte(logs.Stdout+logs.Stderr), 0600)
+			if saveErr != nil {
+				saveErr = fmt.Errorf("save job log %s: %w", path, saveErr)
+			}
+			return fmt.Errorf("connectivity job %s: %w", job, errors.Join(waitErr, logs.Err("collect job logs"), saveErr))
 		}
 	}
 	if opt.TailnetLatency {

@@ -182,12 +182,14 @@ func (p qemuCompute) Create(ctx context.Context, r PreparedGroup, out io.Writer)
 		return fmt.Errorf("QEMU requires a prepared local image and 2048–32768 MiB of memory")
 	}
 	if r.Autostart {
+		fmt.Fprintln(out, "Setting up QEMU autostart on the compute host")
 		if err := setupUserAutostart(ctx, filepath.Dir(r.StateDir), out); err != nil {
 			fmt.Fprintln(out, "Autostart user-service setup failed; no VMs created. Check the compute-host user manager and unit file, or use --autostart=false.")
 			return err
 		}
 	}
-	for _, n := range r.Nodes {
+	for i, n := range r.Nodes {
+		fmt.Fprintf(out, "Preparing disk and starting QEMU node %s (%d/%d)\n", n.Name, i+1, len(r.Nodes))
 		raw, err := os.ReadFile(n.IgnitionPath)
 		if err != nil {
 			return err

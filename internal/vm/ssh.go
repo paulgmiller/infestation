@@ -92,6 +92,7 @@ func createRemote(ctx context.Context, r PreparedGroup, out io.Writer) error {
 	if err := fsutil.CreatePrivateFile(filepath.Join(r.StateDir, "ssh.json"), mustSSHJSON(link)); err != nil {
 		return err
 	}
+	fmt.Fprintf(out, "Sending private profiles to QEMU compute host %s\n", link.Target)
 	return sshCall(ctx, link.Target, request, out)
 }
 func mustSSHJSON(value sshCompute) []byte { raw, _ := json.Marshal(value); return raw }
@@ -283,6 +284,7 @@ func receiveSSHCreate(ctx context.Context, r sshRequest, dir string, out io.Writ
 		group.Nodes = append(group.Nodes, PreparedNode{Name: n.Name, IgnitionPath: path})
 	}
 	if group.ImagePath == "" {
+		fmt.Fprintln(out, "Preparing the Flatcar image on the SSH compute host (download and verification if uncached)")
 		var err error
 		group.ImagePath, err = image.Prepare(ctx, filepath.Join(filepath.Dir(dir), "images"), FlatcarVersion)
 		if err != nil {

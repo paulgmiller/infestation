@@ -35,6 +35,7 @@ func createAzureNodes(ctx context.Context, o ClusterOptions, dir string, invento
 		return err
 	}
 	set := azureScaleSet{Subscription: subscription, Group: o.Name + "-rg", Name: o.Name, Location: o.AzureLocation, Ownership: o.Name, Capacity: len(inventory)}
+	fmt.Fprintf(out, "Checking Azure resource group %s in subscription %s (%s)\n", set.Group, set.Subscription, set.Location)
 	_, exists, err := client.Group(ctx, set)
 	if err != nil {
 		return err
@@ -64,13 +65,14 @@ func createAzureNodes(ctx context.Context, o ClusterOptions, dir string, invento
 	if err := client.CreateGroup(ctx, set); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Creating Azure VMSS %s with %d instances in %s\n", set.Name, set.Capacity, set.Location)
+	fmt.Fprintf(out, "Provisioning Azure VMSS %s with %d instances in resource group %s\n", set.Name, set.Capacity, set.Group)
 	if err := client.Provision(ctx, set, plan, func(stage string) error {
 		fmt.Fprintln(out, stage)
 		return fsutil.WriteJSON(filepath.Join(dir, "azure-progress.json"), map[string]string{"stage": stage})
 	}); err != nil {
 		return fmt.Errorf("%w; owned group %s retained for diagnosis", err, set.Group)
 	}
+	fmt.Fprintf(out, "Recording provisioned resources in Azure resource group %s\n", set.Group)
 	resources, err := client.Resources(ctx, set)
 	if err != nil {
 		return err
@@ -128,6 +130,7 @@ func azureActions(ctx context.Context, o Options, action string, out io.Writer, 
 		}
 		return json.NewEncoder(out).Encode(instances)
 	}
+	fmt.Fprintf(out, "Using Azure VMSS %s in resource group %s for %s\n", set.Name, set.Group, action)
 	if action == "stop" {
 		return stopAzureGroup(ctx, o, set, out, client, executil.OSRunner{})
 	}

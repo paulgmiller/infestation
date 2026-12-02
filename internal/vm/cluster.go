@@ -117,6 +117,7 @@ func CreateCluster(ctx context.Context, o ClusterOptions, out io.Writer) error {
 			return err
 		}
 	} else if o.SSHTarget != "" {
+		fmt.Fprintf(out, "Checking QEMU compute host %s over SSH\n", o.SSHTarget)
 		host, err := remotePreflight(ctx, o)
 		if err != nil {
 			return err
@@ -165,6 +166,7 @@ func CreateCluster(ctx context.Context, o ClusterOptions, out io.Writer) error {
 			return fmt.Errorf("cluster VMs currently require slirp")
 		}
 		if base == "" {
+			fmt.Fprintln(out, "Preparing the local Flatcar image (download and verification if uncached)")
 			base, err = image.Prepare(ctx, filepath.Join(filepath.Dir(dir), "images"), FlatcarVersion)
 			if err != nil {
 				return err
@@ -229,6 +231,7 @@ func prepareCluster(ctx context.Context, o ClusterOptions, dir string, c cluster
 	if o.Provider == "azure" {
 		b.ScaleSet = &nodebootstrap.ScaleSet{Name: o.Name, Group: o.Name + "-rg", Location: o.AzureLocation, Initialize: o.Init}
 	}
+	fmt.Fprintln(out, "Resolving guest helper source to a pinned commit")
 	b.HelperSourceCommit, err = ignition.ResolveHelperSource(ctx, o.HelperSourceRef)
 	if err != nil {
 		return err
@@ -242,6 +245,7 @@ func prepareCluster(ctx context.Context, o ClusterOptions, dir string, c cluster
 		return fmt.Errorf("reserve cluster state: %w", err)
 	}
 	if o.Init {
+		fmt.Fprintln(out, "Preparing initial cluster credentials")
 		if err := pki.Create(c, dir); err != nil {
 			return err
 		}
@@ -269,6 +273,7 @@ func prepareCluster(ctx context.Context, o ClusterOptions, dir string, c cluster
 	}
 	id := sha256.Sum256(identity)
 	b.DeploymentID = fmt.Sprintf("%x", id)
+	fmt.Fprintln(out, "Rendering private Ignition profiles")
 	if err := ignition.Generate(c, dir, b); err != nil {
 		return err
 	}

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,9 +15,12 @@ import (
 )
 
 type smokeRunner struct {
-	nodes     string
-	calls     []string
-	manifests []map[string]any
+	nodes             string
+	calls             []string
+	manifests         []map[string]any
+	cancelOnEndpoints context.CancelFunc
+	endpointOutput    string
+	failJob           bool
 }
 
 func (r *smokeRunner) Run(_ context.Context, name string, args ...string) executil.Result {
@@ -40,6 +45,36 @@ func (r *smokeRunner) Run(_ context.Context, name string, args ...string) execut
 		}
 		r.manifests = append(r.manifests, manifest)
 	}
+	if len(args) > 3 && args[2] == "get" && args[3] == "endpointslices" {
+		if r.cancelOnEndpoints != nil {
+			r.cancelOnEndpoints()
+			return executil.Result{Stdout: `{"items":[]}`}
+		}
+		if r.endpointOutput != "" {
+			return executil.Result{Stdout: r.endpointOutput}
+		}
+		var slices []any
+		for _, item := range r.manifests[0]["items"].([]any) {
+			obj := item.(map[string]any)
+			if obj["kind"] == "Service" {
+				name := obj["metadata"].(map[string]any)["name"].(string)
+				slices = append(slices, map[string]any{
+					"metadata":  map[string]any{"labels": map[string]string{"kubernetes.io/service-name": name}},
+					"endpoints": []any{map[string]any{"addresses": []string{"10.0.0.1"}, "conditions": map[string]bool{"ready": true}}},
+				})
+			}
+		}
+		raw, _ := json.Marshal(map[string]any{"items": slices})
+		return executil.Result{Stdout: string(raw)}
+	}
+	if r.failJob && len(args) > 2 {
+		if args[2] == "wait" {
+			return executil.Result{Code: 1, Stderr: "job timed out"}
+		}
+		if args[2] == "logs" {
+			return executil.Result{Stdout: "DNS failure"}
+		}
+	}
 	return executil.Result{}
 }
 func nodeList(names ...string) string {
@@ -56,17 +91,17 @@ func TestRunUsesKubernetesMembershipWithoutProviderState(t *testing.T) {
 	if err := Run(context.Background(), r, root, "private-kubeconfig"); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.manifests) != 1 {
+	if len(r.manifests) != 2 {
 		t.Fatal("missing workload manifest")
 	}
-	raw, _ := json.Marshal(r.manifests[0])
+	raw, _ := json.Marshal(r.manifests)
 	text := string(raw)
 	for _, name := range []string{"miller", "sullivan", "locke"} {
 		if !strings.Contains(text, `"nodeName":"`+name+`"`) {
 			t.Fatal("discovered node omitted", name)
 		}
 	}
-	if strings.Count(text, `"kind":"Job"`) != 6 {
+	if strings.Count(text, `"kind":"Job"`) != 6 || strings.Contains(fmt.Sprint(r.manifests[0]), "kind:Job") {
 		t.Fatal("not all discovered directed pairs tested")
 	}
 	for _, call := range r.calls {
@@ -85,6 +120,66 @@ func TestRunUsesKubernetesMembershipWithoutProviderState(t *testing.T) {
 		t.Fatal("discovered membership was not recorded")
 	}
 }
+func TestCanceledEndpointWaitDoesNotStartJobs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := &smokeRunner{nodes: nodeList("one", "two"), cancelOnEndpoints: cancel}
+	if err := Run(ctx, r, t.TempDir(), ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+	if len(r.manifests) != 1 {
+		t.Fatal("clients applied before endpoints became ready")
+	}
+}
+
+func TestInvalidEndpointResponseRetainsSnapshot(t *testing.T) {
+	r := &smokeRunner{nodes: nodeList("one", "two"), endpointOutput: "invalid-response"}
+	dir := t.TempDir()
+	if err := Run(context.Background(), r, dir, ""); err == nil || len(r.manifests) != 1 {
+		t.Fatalf("invalid EndpointSlice response launched clients or reported success: %v", err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "smoke-endpoints-*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("expected one endpoint snapshot, got %v (%v)", files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil || string(raw) != r.endpointOutput {
+		t.Fatalf("unexpected endpoint snapshot %s (%v)", raw, err)
+	}
+}
+
+func TestFailedJobRetainsLogs(t *testing.T) {
+	r := &smokeRunner{nodes: nodeList("one", "two"), failJob: true}
+	dir := t.TempDir()
+	if err := Run(context.Background(), r, dir, ""); err == nil || !strings.Contains(err.Error(), "job timed out") {
+		t.Fatalf("expected failed Job, got %v", err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.log"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("expected one log file, got %v (%v)", files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil || string(raw) != "DNS failure" {
+		t.Fatalf("expected failed Job output, got %s (%v)", raw, err)
+	}
+}
+
+func TestReadyServicesRejectsUnreadyAndTerminatingEndpoints(t *testing.T) {
+	slice := func(name, endpoint string) string {
+		return `{"metadata":{"labels":{"kubernetes.io/service-name":"` + name + `"}},"endpoints":[` + endpoint + `]}`
+	}
+	slices := []string{
+		slice("ready", `{"addresses":["10.0.0.1"],"conditions":{"ready":true}}`),
+		slice("terminating", `{"addresses":["10.0.0.2"],"conditions":{"ready":true,"terminating":true}}`),
+		slice("unready", `{"addresses":["10.0.0.3"],"conditions":{"ready":false}}`),
+		slice("empty", `{"conditions":{"ready":true}}`),
+	}
+	ready, err := readyServices(`{"items":[` + strings.Join(slices, ",") + `]}`)
+	if err != nil || len(ready) != 1 || !ready["ready"] {
+		t.Fatalf("unexpected ready Services %v (%v)", ready, err)
+	}
+}
+
 func TestInvalidMembershipCannotReportSuccessOrDeploy(t *testing.T) {
 	for _, nodes := range []string{nodeList(), nodeList("alone"), nodeList("duplicate", "duplicate"), nodeList("bad;command", "good"), strings.Replace(nodeList("ready", "unready"), `"status":"True"`, `"status":"False"`, 1), `invalid-json`} {
 		r := &smokeRunner{nodes: nodes}

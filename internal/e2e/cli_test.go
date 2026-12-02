@@ -119,7 +119,7 @@ func TestConcurrentCreatesFinishBeforeFailureCleanup(t *testing.T) {
 		}
 		if args[1] == "remove" {
 			removes++
-			if ctx.Err() != nil || !strings.Contains(strings.Join(args, " "), "--abandon-cluster --delete-disks") {
+			if ctx.Err() != nil || args[3] != "checkj" || !strings.Contains(strings.Join(args, " "), "--abandon-cluster --delete-disks") {
 				t.Fatal("invalid disk cleanup", args, ctx.Err())
 			}
 			return nil
@@ -141,13 +141,16 @@ func TestConcurrentCreatesFinishBeforeFailureCleanup(t *testing.T) {
 		if args[len(args)-1] != "--allow-outage" {
 			return fmt.Errorf("cleanup lost shutdown option")
 		}
-		return io.ErrUnexpectedEOF
+		if args[3] == "checks" {
+			return io.ErrUnexpectedEOF
+		}
+		return nil
 	}
 
 	var out bytes.Buffer
 	err := runLifecycle(ctx, o, &out, invoke)
-	if err == nil || creates != 2 || stops != 2 || removes != 2 || !strings.Contains(err.Error(), "shutdown") || !errors.Is(err, context.Canceled) {
-		t.Fatal("incomplete creation was not cleaned up", err, creates, stops)
+	if err == nil || creates != 2 || stops != 2 || removes != 1 || !strings.Contains(err.Error(), "shutdown checks failed") || !errors.Is(err, context.Canceled) {
+		t.Fatal("cleanup did not retain the failed group and remove the stopped group", err, creates, stops, removes)
 	}
 	if strings.Contains(out.String(), "PASS:") {
 		t.Fatal("cleanup failure reported success")
@@ -159,11 +162,12 @@ func TestConcurrentCreatesFinishBeforeFailureCleanup(t *testing.T) {
 
 func TestCleanupDiskPolicy(t *testing.T) {
 	for _, tc := range []struct {
-		name                  string
-		preserve, removeFails bool
+		name                             string
+		preserve, removeFails, stopFails bool
 	}{
 		{name: "delete by default"},
 		{name: "preserve", preserve: true},
+		{name: "failed shutdown keeps disks and backing images", stopFails: true},
 		{name: "failed removal keeps backing images", removeFails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,6 +197,9 @@ func TestCleanupDiskPolicy(t *testing.T) {
 					return io.ErrUnexpectedEOF
 				case "stop":
 					stopped = true
+					if tc.stopFails {
+						return io.ErrUnexpectedEOF
+					}
 					return nil
 				case "remove":
 					if !stopped {
@@ -209,15 +216,18 @@ func TestCleanupDiskPolicy(t *testing.T) {
 				}
 			}
 			err := runLifecycle(context.Background(), o, io.Discard, invoke)
-			if err == nil || !stopped || removed == tc.preserve {
+			if err == nil || !stopped || removed != (!tc.preserve && !tc.stopFails) {
 				t.Fatal("incorrect cleanup", err, stopped, removed)
+			}
+			if tc.stopFails && !strings.Contains(err.Error(), "shutdown checks failed") {
+				t.Fatal("lost shutdown error", err)
 			}
 			if tc.removeFails && !strings.Contains(err.Error(), "remove checks failed") {
 				t.Fatal("lost removal error", err)
 			}
 			for _, p := range []string{image, disk} {
 				_, err := os.Stat(p)
-				if tc.preserve || tc.removeFails {
+				if tc.preserve || tc.removeFails || tc.stopFails {
 					if err != nil {
 						t.Fatal("lost retained artifact", p, err)
 					}

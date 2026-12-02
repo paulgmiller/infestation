@@ -28,7 +28,7 @@ func ExportProxmox(ctx context.Context, o ClusterOptions, destination string, ou
 
 func exportProxmox(ctx context.Context, o ClusterOptions, destination string, out io.Writer, runner executil.Runner) error {
 	if o.Init || o.Size > 1 {
-		return fmt.Errorf("Proxmox export supports one joining node only")
+		return fmt.Errorf("exporting to Proxmox requires exactly one joining node")
 	}
 	if !regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`).MatchString(o.Name) {
 		return fmt.Errorf("--name must be a lowercase DNS label")

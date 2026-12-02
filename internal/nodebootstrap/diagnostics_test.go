@@ -37,10 +37,13 @@ func TestDiagnosticsIncludeDependencyResultsAndQueuedJobs(t *testing.T) {
 }
 
 func TestDiagnosticLogsRedactCredentials(t *testing.T) {
-	text := "tskey-auth-SECRET K123456::server:SECRET https://login.tailscale.com/a/SECRET\n-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----\nservice ready"
+	text := "tskey-auth-SECRET K123456::server:SECRET https://login.tailscale.com/a/SECRET\n-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----\nSET CLUSTER SETTING enterprise.license = 'crl-0-SECRET_+-/='\nservice ready"
 	got := redactDiagnostic(text)
 	if strings.Contains(got, "SECRET") || !strings.Contains(got, "service ready") {
 		t.Fatal("diagnostic redaction failed")
+	}
+	if !strings.Contains(got, "enterprise.license = '[REDACTED]'") {
+		t.Fatal("diagnostics did not redact the complete license value")
 	}
 }
 

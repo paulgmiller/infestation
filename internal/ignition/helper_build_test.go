@@ -80,6 +80,90 @@ func TestGuestBuildProfilesAreNativeAndGateTailnet(t *testing.T) {
 	}
 }
 
+func TestGuestHelperInstallerCache(t *testing.T) {
+	var doc types.Config
+	if err := helperBuildProfile(&doc, Bootstrap{HelperSourceCommit: strings.Repeat("a", 40)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range doc.Storage.Files {
+		if file.Path != "/opt/infestation/build-helper" {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(*file.Contents.Source, "data:;base64,"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testGuestHelperInstallerCache(t, string(raw))
+		return
+	}
+	t.Fatal("missing guest helper installer")
+}
+
+func testGuestHelperInstallerCache(t *testing.T, script string) {
+	root := t.TempDir()
+	install := filepath.Join(root, "install")
+	docker := filepath.Join(root, "docker")
+	log := filepath.Join(root, "docker.log")
+	fake := `#!/bin/sh
+set -eu
+printf 'run\n' >> "$HELPER_TEST_LOG"
+for arg in "$@"; do
+  case "$arg" in
+    type=bind,src=*,dst=/out)
+      stage=${arg#type=bind,src=}
+      stage=${stage%,dst=/out}
+      ;;
+  esac
+done
+printf 'built helper\n' > "${stage:?}/infestation-node"
+test "$HELPER_TEST_FAIL" = false
+`
+	if err := os.WriteFile(docker, []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+	script = strings.NewReplacer("/opt/infestation", install, "/usr/bin/docker", docker).Replace(script)
+	binary := filepath.Join(install, "infestation-node")
+	run := func(fail string, builds int) {
+		t.Helper()
+		cmd := exec.Command("sh", "-s")
+		cmd.Stdin = strings.NewReader(script)
+		cmd.Env = append(os.Environ(), "HELPER_TEST_LOG="+log, "HELPER_TEST_FAIL="+fail)
+		if out, err := cmd.CombinedOutput(); (err != nil) != (fail == "true") {
+			t.Fatalf("installer returned %v, output %q", err, out)
+		}
+		calls, err := os.ReadFile(log)
+		if err != nil || string(calls) != strings.Repeat("run\n", builds) {
+			t.Fatalf("unexpected builder calls %q: %v", calls, err)
+		}
+		leftovers, err := filepath.Glob(filepath.Join(install, ".helper-build-*"))
+		if err != nil || len(leftovers) != 0 {
+			t.Fatalf("installer left staging directories %v: %v", leftovers, err)
+		}
+	}
+
+	run("true", 1)
+	for _, name := range []string{"infestation-node", "helper-build.identity", "helper-build.sha256"} {
+		if _, err := os.Stat(filepath.Join(install, name)); !os.IsNotExist(err) {
+			t.Fatalf("failed build published %s: %v", name, err)
+		}
+	}
+	run("false", 2)
+	run("false", 2)
+	if err := os.WriteFile(binary, []byte("corrupt"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	run("true", 3)
+	if raw, err := os.ReadFile(binary); err != nil || string(raw) != "corrupt" {
+		t.Fatalf("failed rebuild replaced the installed binary: %v", err)
+	}
+	run("false", 4)
+	raw, err := os.ReadFile(binary)
+	if err != nil || string(raw) != "built helper\n" {
+		t.Fatalf("corrupt binary was not rebuilt: %v", err)
+	}
+	run("false", 4)
+}
+
 func TestGuestBuildRejectsUnpinnedOrUnsafeInputs(t *testing.T) {
 	for _, b := range []Bootstrap{
 		{HelperSourceCommit: "main"},

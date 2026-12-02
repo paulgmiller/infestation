@@ -36,7 +36,6 @@ Outstanding networking work. The overall index is [TODO.md](../TODO.md), and
   compute providers under the common provisioning interface.
 - [ ] Review cold guest builds, bounded disk use, failed-container cleanup,
   retry/backoff, pre-enrollment diagnostics, provenance and update/rollback.
-- [ ] Gate smoke clients on ready web endpoints.
 - [ ] Clean up stale devices, subnet advertisements and Service registrations.
 - [ ] Test durable initialization guards, replacement, backup/restore and
   coordinated updates as tracked in [the overall TODO](../TODO.md).

@@ -155,6 +155,7 @@ func redactDiagnostic(text string) string {
 		}
 	}
 	text = regexp.MustCompile(`tskey-[A-Za-z0-9_-]+`).ReplaceAllString(text, "[REDACTED]")
+	text = regexp.MustCompile(`\bcrl-[0-9]+-[A-Za-z0-9_+/=-]+`).ReplaceAllString(text, "[REDACTED]")
 	text = regexp.MustCompile(`K[0-9A-Za-z]+::(?:server|agent):[^\s'"]+`).ReplaceAllString(text, "[REDACTED]")
 	text = regexp.MustCompile(`https://login\.tailscale\.com/a/[^\s]+`).ReplaceAllString(text, "[REDACTED]")
 	text = regexp.MustCompile(`(?s)-----BEGIN [^-]+-----.*?-----END [^-]+-----`).ReplaceAllString(text, "[REDACTED]")

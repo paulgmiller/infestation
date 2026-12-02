@@ -69,7 +69,7 @@ func newCommand(run func(context.Context, Options, io.Writer) error) *cobra.Comm
 	root := &cobra.Command{Use: "infestation-e2e", Short: "Run live Infestation lifecycle checks", Args: noArgs, SilenceErrors: true, SilenceUsage: true, CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true}}
 	root.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 	var o Options
-	cmd := &cobra.Command{Use: "run", Short: "Create three VMs, test one-node restart, then delete test disks", Long: "Create a fresh three-server cluster on a dedicated test tailnet. This provisions VMs and initializes CockroachDB. VMs run in one group per host; --ssh places the third on another host. On success, failure or cancellation, attempt graceful shutdown, then remove owned test VMs and their disks. Use --preserve to retain VMs and disks after shutdown. Private ownership state and logs remain available.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "run", Short: "Create three VMs, test one-node restart, then delete test disks", Long: "Create a fresh three-server cluster on a dedicated test tailnet. This provisions VMs and initializes CockroachDB. VMs run in one group per host. Use --ssh to place the third on another host. On success, failure or cancellation, attempt graceful shutdown and remove owned test VMs and their disks only from groups that stopped successfully. Use --preserve to retain VMs and disks after shutdown. Private ownership state and logs remain available.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if err := o.validate(); err != nil {
 			return err
 		}

@@ -92,3 +92,39 @@ In particular, a suspect store can count toward the allocator's reported live
 store count while being excluded as a replica destination. A read-only SQL
 collection recipe is included for a recurrence; it has not been run against a
 live database. The several-hour placement mystery remains open.
+
+## Kine compaction on the pinned K3s release
+
+K3s v1.37.1+k3s1 embeds Kine v0.17.1. Kine's SQL log starts each compaction
+batch in an explicitly serializable transaction. It reads the current and
+compacted revisions, checks whether another server already compacted, records the
+new compact revision and deletes obsolete rows. The batch ends with
+`MustCommit`, whose generic SQL implementation exits the process on any commit
+error. A CockroachDB serialization error at commit therefore exits the process
+hosting Kine. Errors returned by statements already reach the compaction loop
+without passing through this fatal commit path. This is source evidence for the
+pinned release. The Maintenance/Status error above is a separate observation.
+[K3s module pin](https://github.com/k3s-io/k3s/blob/v1.37.1%2Bk3s1/go.mod)
+[Kine compaction](https://github.com/k3s-io/kine/blob/v0.17.1/pkg/logstructured/sqllog/sql.go#L210-L262)
+[Kine SQL transaction](https://github.com/k3s-io/kine/blob/v0.17.1/pkg/drivers/generic/tx.go#L32-L52)
+
+The proposed fix is to return commit errors and retry SQLSTATE `40001` from
+the beginning of the batch, including fresh revision reads. Bound retries and
+backoff by the original compaction deadline and pass that context to every
+statement. If a retry finds that another server advanced the compact revision,
+use Kine's existing `ErrCompacted` outcome. The test matrix should inject
+serialization failures at a statement and at commit, run concurrent writers
+and multiple compactors, and verify revision monotonicity, the retained revision
+window, cancellation, and process survival when the retry budget is exhausted.
+[CockroachDB transaction retry errors](https://docs.cockroachlabs.com/docs/v26.2/transaction-retry-error-reference)
+
+On an explicitly provisioned test cluster, record the K3s and CockroachDB
+versions, writer rate, dataset size, key distribution and inter-node latency.
+Capture Kine's list/count statement fingerprints, latency, rows read and index
+usage for current and historical revisions at each data size. Use plain
+`EXPLAIN` to compare plans before running any workload measurements. Sample
+the gap between the current and compacted revisions alongside Kine's configured
+minimum retained window, compaction duration, SQLSTATE counts and K3s restarts.
+Compare steady load, a write burst and recovery after the burst. Treat the
+expected retained revisions separately from an accumulating compaction backlog.
+[CockroachDB EXPLAIN](https://docs.cockroachlabs.com/docs/v26.2/explain)

@@ -140,7 +140,7 @@ func reprovision(previous []byte, goMemory, sqlMemory string, release *Release) 
 		}
 		var dropins []types.Dropin
 		for _, dropin := range unit.Dropins {
-			if dropin.Name != "05-retained-state.conf" && !(release != nil && dropin.Name == "10-helper-build.conf") {
+			if dropin.Name != "05-retained-state.conf" && (release == nil || dropin.Name != "10-helper-build.conf") {
 				dropins = append(dropins, dropin)
 			}
 		}

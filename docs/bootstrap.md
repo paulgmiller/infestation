@@ -157,6 +157,35 @@ deliberate credential recovery; retries must not silently issue a new CA/token.
 Deleting guest files does not remove copies from generated Ignition/provider
 state and does not revoke the certificate.
 
+### CockroachDB license operations
+
+The current first-time SQL bootstrap installs the shared prototype license.
+Later starts reuse the cluster settings, so an operator can replace that
+license once without updating each node or regenerating profiles.
+
+Obtain a license for your deployment from Cockroach Labs. Organization admins
+can obtain eligible Free and Trial keys in the CockroachDB Cloud Console under
+**Organization → Enterprise Licenses**. Contact Cockroach Labs for paid
+Enterprise licensing or questions about eligibility, including clusters spread
+across multiple contributors' infrastructure.
+[CockroachDB v26.2 licensing](https://docs.cockroachlabs.com/docs/v26.2/licensing-faqs)
+
+After initial SQL setup has finished, use an authorized, TLS-verified SQL
+connection from the administrator workstation to set the cluster setting
+`enterprise.license`. Supply the SQL statement through private input with
+client history and statement recording disabled. Keep the key out of command-line
+arguments, shell history, node profiles and shared logs. Use the same operation
+to apply a renewed key before the current one expires.
+
+Use the DB Console or the Prometheus
+`seconds_until_enterprise_license_expiry` metric to monitor renewal. Check the
+database's license and telemetry notices for throttling warnings. Free and Trial
+licenses require telemetry. Verify the reporting path after setting the key and
+after changes to outbound connectivity. The seven-day unlicensed grace period is
+for ephemeral testing. Operation beyond that period still needs live
+verification for Infestation.
+[CockroachDB v26.2 licensing](https://docs.cockroachlabs.com/docs/v26.2/licensing-faqs)
+
 ## Access and publication
 
 K3s generates its own serving/client credentials. Each server publishes a separate

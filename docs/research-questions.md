@@ -64,3 +64,63 @@ Which components should stage updates, drain Kubernetes, drain database traffic,
 restart hosts and verify rejoin? How do we preserve quorum and capacity across
 these operations? What does rollback mean for a changed database store or OS?
 Which compatibility checks must precede each K3s/Flatcar/Cockroach transition?
+
+## Decisions for the next design round
+
+1. **Quorum during maintenance.** Should temporary stop use a fail-closed,
+   cluster-coordinated preflight that checks the entire reserved stop set against
+   every range immediately before each power operation? I recommend this for
+   routine stops once pinned CockroachDB replica descriptors and store liveness
+   can be checked for complete coverage. Require both voter majorities during a
+   joint configuration, or refuse that stop until the transition finishes. A
+   reservation serializes Infestation operations. CockroachDB's allocator and
+   independent failures can still change the result after the check. If that
+   residual risk is unacceptable, require confirmed evacuation or a stronger
+   database-side guarantee before powering off.
+2. **Credential and recovery custody.** Should we choose one off-cluster
+   authoritative store for signing and administration, with an independently
+   encrypted recovery copy and audited operator access? I recommend making the
+   store recoverable from a replacement workstation while enrolled nodes request
+   scoped material. Decide who controls recovery keys, how the operator regains
+   access during a tailnet or cluster outage, and where to keep matching
+   database backups and provider ownership records. These choices precede
+   rotation, license changes, automated initialization and disaster recovery.
+3. **Reprovision and persistent disks.** Should we build a persisted
+   maintenance workflow above the provider interface, starting with QEMU?
+   I recommend verifying the durable-state disk and node identities before
+   touching the OS disk, recording maintenance intent before the first side
+   effect, and resuming through verified drain, API withdrawal, reset, rejoin
+   and uncordon. Decide the disk ownership and retention model before adding
+   Azure reimage or provider scale-in.
+4. **Kine distribution.** Should the compaction retry be fixed upstream and
+   deployed through a published K3s release? I recommend that route. Decide if
+   the incident warrants maintaining a patched, provenance-checked K3s artifact
+   while the upstream release is pending.
+5. **Azure egress.** Should we evaluate NAT Gateway as the first explicit
+   private-subnet option? I recommend comparing recurring cost, failure scope,
+   and direct versus relayed Tailscale paths against per-VM public IPs with
+   explicit inbound denial. Include outbound-only load balancing only if its
+   resource dependency is acceptable.
+6. **QMP integration.** Should we seek an upstream go-qemu API that accepts a
+   caller-owned connection, with a pinned fork as a fallback? I recommend
+   retaining the existing transport until the replacement supports caller-owned
+   dialing, timeouts and cancellation throughout handshake and commands.
+   See the [go-qemu socket monitor](https://github.com/digitalocean/go-qemu/blob/master/qmp/socket.go).
+7. **Live test authorization.** Which environment can be provisioned, rebooted,
+   or disrupted for validation? I recommend an explicitly disposable mixed
+   QEMU/Azure cluster with separate test credentials. Start with unattended
+   bootstrap and lifecycle, then verify endpoint failover, contributor loss,
+   native arm64, licensing duration, and backup/recovery in separate scenarios.
+8. **Database admission and health.** Should the first release report local
+   store health and placement eligibility without changing kubelet readiness?
+   I recommend starting with a diagnostic condition and measuring transient
+   suspect periods before using scheduling taints or tying store health to
+   kubelet readiness. Agree on the minimum workload headroom, storage latency
+   thresholds and contributor failure domains before enforcing admission
+   or changing replica placement.
+9. **Tailnet automation.** Should an explicit workstation command own test
+   tailnet setup and reviewable policy merges? I recommend keeping admin
+   credentials on the workstation, preserving its normal daemon and routes,
+   and fencing cleanup by immutable device and Service ownership. Decide
+   how an isolated runner gets DNS, SSH and SQL access before creating
+   temporary tailnets automatically.

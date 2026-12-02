@@ -7,19 +7,10 @@ provider boundary and current implementation.
 
 ## Current priorities
 
-- [ ] Replace the upgrade command's `kubectl` subprocess drain with direct
-  Kubernetes API calls through a typed Go client. Cordon only the selected node,
-  evict pods through the eviction API while respecting disruption budgets, and
-  wait for deletion with bounded retries, cancellation and actionable pod-level
-  errors. Preserve the current policies: ignore DaemonSet-managed pods, refuse
-  unmanaged pods, and permit `emptyDir` data deletion. Keep a failed upgrade
-  cordoned until recovery is verified; never log kubeconfig credentials. Test
-  eviction refusal/throttling, timeouts, interrupted drains and safe retries.
-
 - [ ] Fix Kine/CockroachDB compaction reliability: handle serialization failures
-  by retrying the complete transaction without exiting K3s. Verify the pinned
-  Kine implementation's explicit serializable compaction and fatal commit path;
-  test concurrent API writes and multiple servers compacting, retry limits,
+  by retrying the complete transaction without exiting K3s. See the
+  [pinned-source investigation](docs/bootstrap-troubleshooting.md#kine-compaction-on-the-pinned-k3s-release).
+  Test concurrent API writes and multiple servers compacting, retry limits,
   cancellation and unchanged revision/compaction correctness. Investigate slow
   Kine list/count scans and compaction backlog with representative data sizes.
 
@@ -41,11 +32,10 @@ provider boundary and current implementation.
   and concurrent membership changes. Keep the explicit outage override separate.
 
 - [ ] Design user-facing CockroachDB licensing setup to replace the shared test
-  license default: explain eligibility, obtaining and privately supplying a key,
-  telemetry requirements, renewal and expiry. Preserve an installed operator
-  license, expose actionable license/throttling health before K3s startup, and
+  license default. Preserve an installed operator license, validate private
+  delivery at setup, expose actionable license/throttling health before K3s startup, and
   test operation beyond the initial seven-day unlicensed grace period. See
-  [CockroachDB v26.2 licensing](https://docs.cockroachlabs.com/docs/v26.2/licensing-faqs).
+  [license operations](docs/bootstrap.md#cockroachdb-license-operations).
 
 - [ ] Tune VM RAM and CockroachDB `--max-sql-memory` / `--max-go-memory`
   together under representative Kine and Kubernetes workload. Measure GC CPU,
@@ -156,12 +146,6 @@ provider boundary and current implementation.
   exhaustion before it produces guest disk-write errors, and verify graceful
   cleanup without forced power-off. The first lifecycle probe passed but final
   local shutdown hit quota-related guest I/O failures; evidence is in the runbook.
-- [ ] Ensure helper builds use `github.com/paulgmiller/infestation`'s published
-  `master` branch by default, rather than local workstation source.
-- [ ] Show more progress output while `create` runs, including the current stage
-  and what it is waiting for.
-- [ ] Make the Azure resource group clear in CLI output, including which group
-  is being created or used.
 - [ ] Split cluster settings, per-node settings and per-owner state in the Go API;
   remove static fixture/default assumptions about complete membership.
 - [ ] Design rotation/revocation of shared database/Kine leaf credentials, cluster
@@ -172,8 +156,6 @@ provider boundary and current implementation.
   treat failure to discover an initialized database as proof none exists.
 - [ ] Replace inventory-wide bootstrap/readiness barriers with local join
   readiness and runtime membership discovery.
-- [ ] Separate user-facing configuration from test fixtures; make the role of
-  `examples/cluster.json` explicit instead of using it as an implicit CLI default.
 - [ ] Persist complete creation inputs and make explicit teardown ownership and
   partial-failure evidence consistent.
 
@@ -222,7 +204,6 @@ provider boundary and current implementation.
 - [ ] Choose and test pod NetworkPolicy enforcement.
 - [ ] Clean up stale tailnet device, route and Service registrations during
   replacement or teardown so they cannot interfere with the tailnet's cluster.
-- [ ] Gate smoke clients on ready endpoints and retain failed-test evidence.
 - [ ] Verify kubeconfig publication across credential renewal.
 - [ ] Add a repeatable workstation `infestation tailnet setup` command to
   define `svc:k8s-api` and `svc:roach-console` on TCP 443, enable MagicDNS and

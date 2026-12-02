@@ -106,8 +106,10 @@ fetch the pinned bundle and start Cockroach/K3s with discovered join seeds. See
 [bootstrap](bootstrap.md) for the protocol and trust boundary.
 
 The shared `cluster.Config` type still represents both provisioning and runtime
-settings. Static examples still use full inventories; splitting
-those concerns remains outstanding. Both providers support 1–32 nodes per call.
+settings. [The static inventory fixture](../examples/cluster.json) illustrates
+the shared configuration shape. Create commands build group configuration
+from flags, tailnet discovery and provider inputs. Splitting those Go types
+remains outstanding. Both providers support 1–32 nodes per call.
 Azure creates one Uniform VMSS whose capacity comes from `--size`; shared guest
 profiles derive identity from IMDS before tailnet enrollment. See
 [Azure VMSS behavior](azure-vmss.md). Independent enrollment has protocol/unit coverage and a

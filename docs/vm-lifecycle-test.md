@@ -86,11 +86,12 @@ Options:
 
 The test logs its private workstation state directory and attempts graceful shutdown
 of every test group on success, failure or cancellation, with a bounded cleanup
-deadline. By default it then removes the owned test VMs and permanently deletes
-their disk overlays, including on the SSH host. This explicitly abandons the test
-database; no evacuation is attempted. Run-local downloaded test images are deleted
-only when all VM removals succeed. Shared host image caches and supplied base
-images remain intact. Logs, credentials and ownership records remain.
+deadline. By default it removes owned test VMs and permanently deletes their
+disk overlays after the group's graceful shutdown succeeds, including on the
+SSH host. Groups whose shutdown fails retain their VMs and disks for diagnosis.
+Removal explicitly abandons the test database. Run-local downloaded test
+images are deleted only when all VM removals succeed. Shared host image caches,
+supplied base images, logs, credentials and ownership records remain.
 Use `--preserve` to retain VMs, disks and downloaded images after shutdown. Cleanup
 failures fail the test and leave state for diagnosis. Inspect any cleanup failure
 before assuming all test VMs are stopped or removed. This lifecycle only provisions through
@@ -188,11 +189,9 @@ private test output is `state/e2e-3014792880/run.log`. Millerbase retains its
 joining VM under `~/.local/share/infestation/vms/life-1794813204j/`. CA/admin
 credentials remain on millerbee. The test continues to default to `/tmp`, per
 the operator's preference; clear sufficient scratch space before provisioning.
-That version attempted bounded graceful shutdown on both pass and failure,
-reported cleanup errors and retained disks/state. The current CLI additionally
-removes owned VMs and deletes disks by default; use `--preserve` for the recorded
-retention behavior. Removal verifies ownership and can terminate a guest that
-did not shut down gracefully.
+The current CLI attempts bounded graceful shutdown on both pass and failure,
+reports cleanup errors and retains disks and state for any group whose shutdown
+fails. Use `--preserve` to retain disks for all groups.
 
 The recorded live run used the environment-gated Go test and external SQL CLI.
 The subsequent standalone CLI extraction and Go-client

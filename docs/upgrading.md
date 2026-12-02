@@ -30,13 +30,15 @@ No administrator certificate or CA signing key is copied to the guest.
 A successful CockroachDB drain is required. The command does not audit surviving
 voting quorum; the operator must select a node whose temporary absence the cluster
 can tolerate. It never decommissions the database node or lowers replication.
-Kubernetes drain respects disruption budgets and refuses unmanaged pods. It uses
-`--delete-emptydir-data` to permit eviction of pods with temporary `emptyDir`
-storage, including metrics-server. Unknown persistent hostPath/local-volume paths
-block reset.
-Kubernetes drain output is reported on success; failures include kubectl's exit
-status and error output, including pod eviction blockers and timeouts. SSH
-authentication diagnostics remain private.
+Kubernetes drain connects to the selected node's API on tailnet TCP 6443
+using normal Kubernetes TLS and client authentication. The command reads the
+guest's root-only kubeconfig over Tailscale SSH and uses its embedded
+credentials in memory. It cordons only the selected node, ignores
+DaemonSet-managed and mirror pods, refuses unmanaged active pods, and permits
+eviction of pods using temporary `emptyDir` storage. It respects disruption
+budgets and waits for pod termination for up to two minutes. Failures identify
+the affected pods without disclosing credentials. Unknown persistent
+hostPath/local-volume paths block reset.
 The retained directories are listed in the
 [memory-reset runbook](cockroach-memory-rollout.md); staged extension images,
 Docker/containerd caches, logs and the verified helper build cache are retained

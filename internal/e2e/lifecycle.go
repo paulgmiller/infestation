@@ -25,7 +25,8 @@ import (
 type commandRunner func(context.Context, []string, io.Writer) error
 
 // Run provisions exactly three servers and shuts down all attempted groups on
-// success, failure or cancellation. Disks are deleted unless Preserve is set.
+// success, failure or cancellation. Disks are deleted after a successful stop
+// unless Preserve is set.
 // Private ownership state and logs remain retained.
 func Run(ctx context.Context, o Options, out io.Writer) (result error) {
 	out = &lockedWriter{Writer: out}
@@ -112,7 +113,9 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 					return invoke(cleanup, []string{"vm", "stop", "--name", group, "--state-dir", state, "--allow-outage"}, out)
 				}, slog.String("group", group))
 				if err != nil {
-					failures = append(failures, fmt.Errorf("shutdown %s failed; inspect retained state: %w", group, err))
+					removed = false
+					failures = append(failures, fmt.Errorf("shutdown %s failed; test VMs, disks and state retained: %w", group, err))
+					continue
 				}
 				if !o.Preserve {
 					err := timedStage(cleanup, logger, "remove_group", func() error {
@@ -348,7 +351,7 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 		}
 		raw, err = kubectl("--server=https://"+probe+"."+domain+":6443", "get", "configmap", "lifecycle-probe", "-o", "jsonpath={.data.value}")
 		if err != nil || raw != "during-stop" {
-			return fmt.Errorf("Kine write during outage not visible through restarted API")
+			return fmt.Errorf("restarted API did not show the Kine write made during the outage")
 		}
 		raw, err = run("tailscale", "ssh", "core@"+probe+"."+domain, "tailscale", "status", "--json", "--peers=false")
 		var tailAfter map[string]json.RawMessage

@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -134,9 +135,19 @@ func TestAzureCreateDeploysOneScaleSetAndPreservesFailureState(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &azureFake{failDeploy: fail}
-		err := createAzureNodes(context.Background(), ClusterOptions{Options: Options{Name: "pool"}, AzureLocation: "westus2", AzureVMSize: "Standard_B2s", AzureSubscription: "subscription"}, root, c.Nodes, io.Discard, r)
+		var out bytes.Buffer
+		err := createAzureNodes(context.Background(), ClusterOptions{Options: Options{Name: "pool"}, AzureLocation: "westus2", AzureVMSize: "Standard_B2s", AzureSubscription: "subscription"}, root, c.Nodes, &out, r)
 		if (err != nil) != fail {
 			t.Fatal("wrong deployment outcome", err)
+		}
+		progress := out.String()
+		for _, stage := range []string{"Checking Azure resource group pool-rg", "Creating Azure resource group pool-rg", "Provisioning Azure VMSS pool with 2 instances in resource group pool-rg"} {
+			if !strings.Contains(progress, stage) {
+				t.Errorf("missing progress stage %q", stage)
+			}
+		}
+		if strings.Contains(progress, "shared-private-profile") {
+			t.Fatal("progress disclosed the private profile")
 		}
 		calls := strings.Join(r.calls, "\n")
 		if strings.Count(calls, "create subscription pool-rg pool") != 1 || strings.Count(calls, "provision subscription pool-rg pool") != 1 {
