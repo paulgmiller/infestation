@@ -105,6 +105,7 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 	add := func(path, text string, mode int) {
 		doc.Storage.Files = append(doc.Storage.Files, File(path, []byte(text), mode))
 	}
+	chronyProfile(&doc, c.Architecture, len(options) > 0 && options[0].ScaleSet != nil)
 	add("/etc/hostname", n.Name+"\n", 0644)
 	add("/etc/flatcar/update.conf", "REBOOT_STRATEGY=off\n", 0644)
 	doc.Storage.Files = append(doc.Storage.Files, types.File{Node: types.Node{Path: "/etc/extensions/k3s.raw", Overwrite: ptr(true)}, FileEmbedded1: types.FileEmbedded1{Mode: ptr(0644), Contents: types.Resource{Source: ptr(fmt.Sprintf("https://extensions.flatcar.org/extensions/k3s-%s-%s.raw", c.K3sExtensionVersion, c.Architecture))}}})
