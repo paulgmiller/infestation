@@ -10,10 +10,13 @@ import (
 //go:embed files/chrony.conf
 var chronyConfig []byte
 
+//go:embed files/clock-status
+var clockStatus []byte
+
 const chronyVersion = "4.8"
 
 func chronyProfile(doc *types.Config, arch string, azure bool) {
-	doc.Storage.Files = append(doc.Storage.Files, File("/etc/chrony/chrony.conf", chronyConfig, 0644))
+	doc.Storage.Files = append(doc.Storage.Files, File("/etc/chrony/chrony.conf", chronyConfig, 0644), File("/opt/infestation/clock-status", clockStatus, 0755))
 	doc.Systemd.Units = append(doc.Systemd.Units, types.Unit{Name: "systemd-timesyncd.service", Mask: ptr(true)})
 	// Enable through a wants link because Ignition runs before the extension's
 	// unit file is available. Azure already enables its native OEM chronyd.

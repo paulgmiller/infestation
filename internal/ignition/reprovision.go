@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	config "github.com/coreos/ignition/v2/config/v3_3"
@@ -188,6 +189,18 @@ done
 		doc.Systemd.Units = append(doc.Systemd.Units, types.Unit{Name: "tailscaled.service", Dropins: []types.Dropin{{Name: "05-retained-state.conf", Contents: &dependency}}})
 	}
 	if release != nil {
+		// Older saved profiles predate chrony. Apply the current release's
+		// managed files once, including when a release reset is retried.
+		doc.Storage.Files = slices.DeleteFunc(doc.Storage.Files, func(f types.File) bool {
+			return f.Path == "/etc/extensions/chrony.raw" || f.Path == "/etc/chrony/chrony.conf" || f.Path == "/opt/infestation/clock-status"
+		})
+		doc.Storage.Links = slices.DeleteFunc(doc.Storage.Links, func(l types.Link) bool {
+			return l.Path == "/etc/systemd/system/multi-user.target.wants/chronyd.service"
+		})
+		doc.Systemd.Units = slices.DeleteFunc(doc.Systemd.Units, func(u types.Unit) bool {
+			return u.Name == "systemd-timesyncd.service"
+		})
+		chronyProfile(&doc, cfg.Cluster.Architecture, false)
 		if err := helperBuildProfile(&doc, Bootstrap{HelperSourceCommit: release.HelperCommit}); err != nil {
 			return nil, err
 		}

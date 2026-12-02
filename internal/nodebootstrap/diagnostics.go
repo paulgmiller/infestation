@@ -60,6 +60,15 @@ func diagnosticReport(ctx context.Context, c Config, runner executil.Runner) map
 		}
 	}
 	report["helper"] = helper
+	var clockArgs []string
+	for _, n := range c.Cluster.Nodes {
+		if n.Name == c.Node && n.Database() {
+			clockArgs = []string{"--database"}
+		}
+	}
+	if clock := run("/opt/infestation/clock-status", clockArgs...); clock.Code == 0 {
+		report["clock"] = redactDiagnostic(clock.Stdout)
+	}
 	var status tailnet.Status
 	r := run("tailscale", "status", "--json", "--peers=false")
 	if json.Unmarshal([]byte(r.Stdout), &status) == nil {

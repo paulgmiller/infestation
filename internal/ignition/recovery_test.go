@@ -200,7 +200,7 @@ func TestRecoveryUnitsPassSystemdVerification(t *testing.T) {
 			for _, name := range []string{"sysinit.target", "basic.target", "shutdown.target", "network-online.target", "sockets.target", "time-set.target", "time-sync.target", "multi-user.target"} {
 				write(filepath.Join(dir, name), "[Unit]\nDescription=Test target\n", 0644)
 			}
-			for _, name := range []string{"docker.service", "tailscaled.service", "k3s.service", "k3s-agent.service", "chronyd.service"} {
+			for _, name := range []string{"docker.service", "tailscaled.service", "k3s.service", "k3s-agent.service"} {
 				write(filepath.Join(dir, name), "[Service]\nType=simple\nExecStart=/bin/true\n", 0644)
 			}
 			write(filepath.Join(root, "bin/true"), "#!/bin/sh\nexit 0\n", 0755)
