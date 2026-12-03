@@ -45,6 +45,9 @@ provider boundary and current implementation.
   memory. Validate defaults across supported VM sizes and providers without
   treating the Go soft limit as a total-process memory cap.
 
+- [ ] Refresh the auto-selected QEMU LAN address on start and autostart. Keep
+  the assigned UDP port and update the guest endpoint before Tailscale starts.
+  See the [DHCP refresh design](docs/qemu-direct-connectivity.md#planned-dhcp-refresh-at-vm-start).
 - [ ] Live-verify default-on [QEMU host autostart](docs/autostart.md) after reboot or
   power loss: recovery of saved disks and tailnet connectivity, intentional-stop
   exclusion and boot-service behavior on the compute host.
@@ -278,12 +281,6 @@ provider boundary and current implementation.
   behavior for safe member replacement and VMSS scale-in. Explicit group teardown
   is available but does not drain members. Uniform VMSS cannot rely on
   the Flexible-only OS-disk `Detach` setting; power-off is not instance deletion.
-
-- [ ] Configure and verify clock synchronization on every Flatcar node across
-  local hosts and cloud providers. Check compatible leap-second smearing, Azure
-  host-time interactions, time-source health, startup convergence and drift
-  after suspend/reboot or network loss, following CockroachDB's
-  [clock synchronization guidance](https://docs.cockroachlabs.com/docs/stable/deploy-cockroachdb-on-premises#step-1-synchronize-clocks).
 
 - [ ] Investigate removing redundant CockroachDB inter-node TLS when all peer
   communication is enforced over Tailscale/WireGuard. Confirm a supported

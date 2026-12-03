@@ -105,6 +105,7 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 	add := func(path, text string, mode int) {
 		doc.Storage.Files = append(doc.Storage.Files, File(path, []byte(text), mode))
 	}
+	chronyProfile(&doc, c.Architecture, len(options) > 0 && options[0].ScaleSet != nil)
 	add("/etc/hostname", n.Name+"\n", 0644)
 	add("/etc/flatcar/update.conf", "REBOOT_STRATEGY=off\n", 0644)
 	doc.Storage.Files = append(doc.Storage.Files, types.File{Node: types.Node{Path: "/etc/extensions/k3s.raw", Overwrite: ptr(true)}, FileEmbedded1: types.FileEmbedded1{Mode: ptr(0644), Contents: types.Resource{Source: ptr(fmt.Sprintf("https://extensions.flatcar.org/extensions/k3s-%s-%s.raw", c.K3sExtensionVersion, c.Architecture))}}})
@@ -154,6 +155,7 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 			doc.Storage.Files = append(doc.Storage.Files, file)
 		}
 	}
+	standalone := !n.Worker() && len(options) > 0 && options[0].StandaloneKine
 	conf := fmt.Sprintf("token: %s\nnode-name: %s\nnode-ip: %s\n", quoted(token), quoted(n.Name), quoted(n.IP))
 	if n.Worker() {
 		server := n.ServerURL
@@ -189,8 +191,17 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 		if host == "" {
 			host = "127.0.0.1"
 		}
-		conf += fmt.Sprintf("datastore-endpoint: %s\n", quoted("postgres://kine@"+net.JoinHostPort(host, "26257")+"/kubernetes?sslmode=verify-full"))
-		conf += "datastore-cafile: /etc/cockroach/certs/ca.crt\ndatastore-certfile: /etc/cockroach/certs/client.kine.crt\ndatastore-keyfile: /etc/cockroach/certs/client.kine.key\nflannel-backend: none\ndisable-network-policy: true\ndisable:\n  - traefik\n  - servicelb\n"
+		sqlEndpoint := "postgres://kine@" + net.JoinHostPort(host, "26257") + "/kubernetes?sslmode=verify-full"
+		if standalone {
+			if err := standaloneKineProfile(&doc, sqlEndpoint, options[0].HelperBuilderImage, c.DiscoverPeers); err != nil {
+				return doc, err
+			}
+			conf += "datastore-endpoint: " + quoted(kineSocket) + "\n"
+		} else {
+			conf += "datastore-endpoint: " + quoted(sqlEndpoint) + "\n"
+			conf += "datastore-cafile: /etc/cockroach/certs/ca.crt\ndatastore-certfile: /etc/cockroach/certs/client.kine.crt\ndatastore-keyfile: /etc/cockroach/certs/client.kine.key\n"
+		}
+		conf += "flannel-backend: none\ndisable-network-policy: true\ndisable:\n  - traefik\n  - servicelb\n"
 	}
 	if c.Tailscale != nil {
 		conf = strings.ReplaceAll(conf, "flannel-backend: none", "flannel-backend: tailscale")
@@ -219,6 +230,10 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 		restart = "[Unit]\nRequires=infestation-tailnet.service\nAfter=infestation-tailnet.service\n" + restart
 	}
 	k3sUnit := types.Unit{Name: service, Dropins: []types.Dropin{{Name: dropin, Contents: &restart}}}
+	if standalone {
+		dependency := "[Unit]\nWants=infestation-kine.service\nAfter=infestation-kine.service\n"
+		k3sUnit.Dropins = append(k3sUnit.Dropins, types.Dropin{Name: "25-kine.conf", Contents: &dependency})
+	}
 	if c.Tailscale != nil {
 		pre := "[Service]\nExecStartPre=/opt/infestation/infestation-node tailnet\n"
 		k3sUnit.Dropins = append(k3sUnit.Dropins, types.Dropin{Name: "20-tailnet-check.conf", Contents: &pre})

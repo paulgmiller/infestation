@@ -27,6 +27,7 @@ import (
 type ClusterOptions struct {
 	Options
 	Domain                                        string
+	StandaloneKine                                bool
 	HelperSourceRef, HelperBuilderImage           string
 	AzureLocation, AzureVMSize, AzureSubscription string
 	Provider                                      string
@@ -227,7 +228,12 @@ func prepareCluster(ctx context.Context, o ClusterOptions, dir string, c cluster
 	if err != nil {
 		return err
 	}
-	b := ignition.Bootstrap{HelperBuilderImage: o.HelperBuilderImage, TailscaleAuthKey: key, TailscaleEndpoints: o.directEndpoints}
+	b := ignition.Bootstrap{
+		StandaloneKine:     o.StandaloneKine,
+		HelperBuilderImage: o.HelperBuilderImage,
+		TailscaleAuthKey:   key,
+		TailscaleEndpoints: o.directEndpoints,
+	}
 	if o.Provider == "azure" {
 		b.ScaleSet = &nodebootstrap.ScaleSet{Name: o.Name, Group: o.Name + "-rg", Location: o.AzureLocation, Initialize: o.Init}
 	}

@@ -215,3 +215,42 @@ The [mixed test](mixed-cluster.md) exercised the distributed topology after
 repairs. The independent two-call flow has not been VM-tested. Fresh unattended
 provisioning, initializer replacement, lost-marker and
 quorum-loss recovery remain outstanding in [TODO.md](../TODO.md).
+
+## VM clock synchronization
+
+QEMU and Proxmox profiles install the checksum-pinned Flatcar Bakery chrony
+4.8 extension and enable its `chronyd.service`. Azure profiles use the daemon
+in the Azure OEM image. All three profiles mask `systemd-timesyncd` and supply
+the same four Google Public NTP servers in `/etc/chrony/chrony.conf`. These
+sources share a 24-hour leap smear. Corrections slew the guest clock, including
+when chrony restarts while SQL is running. See the [Bakery extension](https://flatcar.github.io/sysext-bakery/chrony/),
+[Google Public NTP](https://developers.google.com/time) and
+[Cockroach Labs clock guidance](https://www.cockroachlabs.com/blog/clock-management-cockroachdb/).
+
+Run `sudo /opt/infestation/clock-status --database` on a database VM to see the
+active daemon, effective sources, selected peer, NTP offset, and CockroachDB's
+median peer offset against its maximum offset. Omit `--database` on other VMs.
+The median summarizes the node's peer observations and can hide an outlier.
+
+On December 2, 2026 UTC, all three Flatcar 4757.2.4 QEMU servers synchronized
+with chrony and passed API readiness. After a confirmed database drain and
+power cycle, `basementline-1` synchronized again and all three nodes were Ready.
+The final median CockroachDB peer offsets were +0.016 ms on `beeline-0`,
+−0.064 ms on `basementline-0`, and +0.071 ms on `basementline-1`, against a
+500 ms limit. The canary exercised x86-64 QEMU. Azure and arm64 have profile
+coverage only.
+
+## Standalone Kine socket verification
+
+On December 1, 2026, stock K3s `v1.37.1+k3s1` and the pinned Kine
+`2a58be55e8e4e18f23f68b5b99b95698739e36f7` passed an isolated container
+test. The amd64 source build used the profile’s pinned builder, with a
+temporary install directory and a builder UID matching its owner. The binary
+reported the expected Git revision, and a second invocation reused the cached
+build. K3s reached `/readyz` over its API and created a ConfigMap using
+`unix:///run/infestation-kine/kine.sock` as its datastore. The socket had
+mode `0600`. After restarting only Kine, K3s read the original value and
+updated the ConfigMap. This transport test used a disposable SQLite file
+behind Kine. The generated VM profiles use CockroachDB with verified TLS.
+Fresh VM bootstrap, cross-server reads and offline reboot with this option
+still need live verification.

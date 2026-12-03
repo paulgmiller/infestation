@@ -83,6 +83,12 @@ preparing profiles. Supply the flag explicitly when Tailscale is unavailable or
 when targeting a different tailnet. The enrollment key must belong to the target
 tailnet; its contents are not used to infer the domain.
 
+Pass `--standalone-kine` on each fresh API-server create or Proxmox export to
+build Infestation's pinned Kine fork on the server. K3s connects through a
+root-only Unix socket, and Kine connects to CockroachDB using the existing SQL
+client certificate. The first build needs network access. Reboots reuse the
+verified binary. The default uses K3s's embedded Kine. Workers skip the build.
+
 [Three local VMs](docs/isolated-vm-cluster.md) and the
 [mixed local/Azure runbook](docs/mixed-cluster.md) cover cluster creation. The CLI
 records only that provider call’s nodes under `state/vms/<name>/nodes.json`.

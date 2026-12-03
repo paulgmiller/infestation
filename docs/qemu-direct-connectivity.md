@@ -132,24 +132,26 @@ Keep host endpoints in QEMU provisioning/runtime data. Shared node preparation
 may accept an optional list of transport endpoints, but must not require QEMU,
 LAN connectivity or host forwarding for Azure or other providers.
 
-### Handle address changes without router administration
+### Planned DHCP refresh at VM start
 
-Use an explicitly selected host address initially. Automatic selection should
-require an unambiguous interface and exclude loopback, container bridges and
-tailnet addresses. Do not assume a DHCP reservation can be configured: router
-administration is outside our control.
+Today, start and autostart both reuse the address saved at creation. If DHCP
+has reassigned that address, the bind can fail and prevent the VM from starting.
 
-Check the address at start and report when it changes. A later host reconciler
-can rebind the forward and update the guest's endpoint through an authenticated
-channel. That delivery must also work during loss of the old direct path, using
-relay access or a private host-to-guest channel. Publish only endpoints backed by
-a working listener and remove stale hints after replacement. Initial support
-can require an explicit refresh rather than pretending a fixed address follows
-DHCP automatically.
+For `--direct-lan-ip auto`, record that the operator chose automatic selection.
+At each QEMU launch, including host autostart, run the same LAN address
+selection on the compute host and reuse the VM's assigned UDP port. An
+explicitly configured IP stays pinned. This design needs no DHCP reservation.
 
-Check that the guest is actually listening on the configured transport port.
-An added endpoint is a candidate, not an instruction to bypass Tailscale's path
-selection or disable relay fallback.
+Pass the selected endpoint from host to guest as boot-time data. Before
+`tailscaled` starts, replace the previous managed `StaticEndpoints` entry with
+the address and port QEMU bound. Ignition writes the original configuration
+at provisioning, so the refresh must also work when booting an existing disk.
+Preserve the guest's Tailscale identity and other daemon settings.
+
+If DHCP has yet to supply a usable address in auto mode, boot with outbound
+SLIRP networking and clear the stale guest endpoint for that boot. Tailscale
+can use ordinary path discovery and relay fallback. Recheck at the next QEMU
+launch. Address changes while QEMU is running are outside this design.
 
 ## Improving connections to peers outside the LAN
 
@@ -253,7 +255,8 @@ The live acceptance matrix should include:
 | Two VMs on one host | Both directions work through the host endpoint; do not assume SLIRP loopback behavior |
 | Host firewall blocks the new port | Useful diagnostic and working relay fallback |
 | VM stop and start | Same saved endpoint and node identity; no unrelated process disturbed |
-| Host address changes | Explicit stale-address detection and successful endpoint refresh |
+| DHCP changes the host IP between QEMU launches (planned) | Auto mode binds the new LAN IP on the saved port and the guest advertises it before peer probes |
+| DHCP address unavailable at launch (planned) | Auto mode boots outbound-only and the guest omits the stale endpoint |
 | Peer outside the home | Record direct or relayed result; local success is not evidence of outside success |
 | LAN client without Tailscale | Cannot reach SQL, API, bootstrap, SSH or pod applications through the new configuration |
 | Kubernetes and database traffic | Existing directed pod checks, DNS, database health and API access continue working |

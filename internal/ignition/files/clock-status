@@ -1,0 +1,47 @@
+#!/bin/sh
+# Read-only diagnostic. chronyc -N reports configured names even when DNS
+# changes, so we can compare each VM to the common leap-smear source policy.
+export LC_ALL=C
+for daemon in chronyd systemd-timesyncd ntpd; do
+    if systemctl is-active --quiet "$daemon.service"; then
+        echo "active: $daemon"
+    fi
+done
+if ! systemctl is-active --quiet chronyd.service; then
+    echo "warning: chronyd is inactive"
+    exit 0
+fi
+chronyc -n tracking
+sources=$(chronyc -N sources) || exit 1
+printf '%s\n' "$sources"
+printf '%s\n' "$sources" | awk '
+    length($1) == 2 && $1 ~ /^[\^=#]/ {
+        if ($1 ~ /^\^/ && $2 ~ /^time[1-4]\.google\.com$/) known[$2]=1
+        else unknown=1
+        if ($1 ~ /\*$/) selected=1
+    }
+    END {
+        if (unknown || length(known) != 4) print "warning: effective sources differ from the managed Google leap-smear policy"
+        if (!selected) print "warning: no synchronized source selected"
+    }'
+[ "${1:-}" = "--database" ] || exit 0
+# Render only the max-offset argument. Never print the full container config.
+if ! args=$(docker inspect --format '{{range .Args}}{{println .}}{{end}}' cockroachdb); then
+    echo "database clock offset unavailable"
+    exit 0
+fi
+limit=$(printf '%s\n' "$args" | awk '/^--max-offset=/ { sub(/^--max-offset=/,""); print } /^--max-offset$/ { getline; print }')
+# The managed CockroachDB v26.2 command uses the 500ms default.
+limit=${limit:-500ms}
+printf 'database maximum offset: %s\n' "$limit"
+curl --max-time 3 -fsS --cacert /etc/cockroach/certs/ca.crt https://localhost:8080/_status/vars |
+awk -v limit="$limit" '
+    /^clock_offset_mediannanos[{ ]/ {
+        seen=1; median=$NF/1000000
+        printf "database median peer offset: %.3f ms\n", median
+        if (limit ~ /^[0-9.]+ms$/) ms=limit+0
+        else if (limit ~ /^[0-9.]+s$/) ms=(limit+0)*1000
+        else { print "unrecognized maximum offset unit"; next }
+        if (median > ms || median < -ms) print "warning: median peer offset exceeds maximum offset"
+    }
+    END { if (!seen) print "database peer offset unavailable" }'

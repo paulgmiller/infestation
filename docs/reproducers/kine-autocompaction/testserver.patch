@@ -1,0 +1,24 @@
+diff --git a/pkg/testserver/test_server.go b/pkg/testserver/test_server.go
+index fb562b3..86db056 100644
+--- a/pkg/testserver/test_server.go
++++ b/pkg/testserver/test_server.go
+@@ -62,7 +62,19 @@ func RunEtcd(t testing.TB, cfg *embed.Config) *kubernetes.Client {
+ 	config.Listener = cfg.ListenClientUrls[0].String()
+ 	config.NotifyInterval = cfg.WatchProgressNotifyInterval
+ 	config.CompactInterval = 0
++	if value := os.Getenv("KINE_TEST_AUTOCOMPACT_INTERVAL"); value != "" {
++		interval, err := time.ParseDuration(value)
++		if err != nil {
++			t.Fatalf("automatic compaction interval: %v", err)
++		}
++		config.CompactInterval = interval
++		config.CompactIntervalJitter = 0
++		t.Logf("experiment: automatic compaction interval=%s", interval)
++	}
+ 	config.CompactMinRetain = 0
++	if os.Getenv("KINE_TEST_AUTOCOMPACT_INTERVAL") != "" {
++		config.CompactMinRetain = 1000
++	}
+ 
+ 	// use a unique database for each test
+ 	dsn, err := setDatabasePath(config.Endpoint, cfg.Dir)
