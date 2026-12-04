@@ -16,6 +16,7 @@ import (
 
 func TestCLIRequiresExplicitRunAndValidInputs(t *testing.T) {
 	t.Setenv("TAILSCALE_AUTH_KEY", "tskey-auth-TEST")
+	t.Setenv("AZURE_SUBSCRIPTION_ID", "")
 	for _, args := range [][]string{nil, {"--help"}, {"run", "--help"}} {
 		called := false
 		cmd := newCommand(func(context.Context, Options, io.Writer) error { called = true; return nil })
@@ -25,7 +26,7 @@ func TestCLIRequiresExplicitRunAndValidInputs(t *testing.T) {
 			t.Fatal("help invoked provisioning", err)
 		}
 	}
-	for _, args := range [][]string{{"run"}, {"run", "--tailnet-domain", "bad"}, {"run", "--tailnet-domain", "example.ts.net", "--timeout=-1m"}, {"run", "--tailnet-domain", "example.ts.net", "--ssh-state-dir", "/remote"}} {
+	for _, args := range [][]string{{"run"}, {"run", "--tailnet-domain", "bad"}, {"run", "--tailnet-domain", "example.ts.net", "--timeout=-1m"}, {"run", "--tailnet-domain", "example.ts.net", "--ssh-state-dir", "/remote"}, {"run", "--tailnet-domain", "example.ts.net", "--azure"}, {"run", "--tailnet-domain", "example.ts.net", "--azure-region", "westus2"}} {
 		called := false
 		cmd := newCommand(func(context.Context, Options, io.Writer) error { called = true; return nil })
 		cmd.SetArgs(args)
@@ -37,11 +38,11 @@ func TestCLIRequiresExplicitRunAndValidInputs(t *testing.T) {
 	}
 	var got Options
 	cmd := newCommand(func(_ context.Context, o Options, _ io.Writer) error { got = o; return nil })
-	cmd.SetArgs([]string{"run", "--tailnet-domain", "example.ts.net", "--ssh", "compute", "--timeout", "10m", "--preserve"})
+	cmd.SetArgs([]string{"run", "--tailnet-domain", "example.ts.net", "--ssh", "compute", "--azure", "--azure-subscription", "test-subscription", "--azure-region", "westus2", "--azure-sku", "test-sku", "--timeout", "10m", "--preserve"})
 	if err := cmd.ExecuteContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got.SSH != "compute" || got.Timeout != 10*time.Minute || got.Accel != "kvm" || !got.Preserve {
+	if got.SSH != "compute" || !got.Azure || got.AzureSubscription != "test-subscription" || got.AzureRegion != "westus2" || got.AzureSKU != "test-sku" || got.Timeout != 10*time.Minute || got.Accel != "kvm" || !got.Preserve {
 		t.Fatal("flags not passed to runner")
 	}
 }
@@ -55,14 +56,13 @@ func TestConcurrentCreatesFinishBeforeFailureCleanup(t *testing.T) {
 	}
 	t.Setenv("PATH", root)
 	t.Setenv("TAILSCALE_AUTH_KEY", "tskey-auth-TEST")
-	o := Options{Name: "check", StateDir: filepath.Join(root, "run"), Domain: "example.ts.net", Accel: "tcg", Timeout: time.Minute, SSH: "compute"}
+	o := Options{Name: "check", StateDir: filepath.Join(root, "run"), Domain: "example.ts.net", Accel: "tcg", Timeout: time.Minute, SSH: "compute", Azure: true, AzureSubscription: "test-subscription"}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var mu sync.Mutex
 	creates, stops, removes := 0, 0, 0
-	entered := make(chan struct{}, 2)
 	var both sync.WaitGroup
-	both.Add(2)
+	both.Add(3)
 	allDone := make(chan struct{})
 	go func() { both.Wait(); close(allDone) }()
 	invoke := func(ctx context.Context, args []string, out io.Writer) error {
@@ -89,24 +89,27 @@ func TestConcurrentCreatesFinishBeforeFailureCleanup(t *testing.T) {
 			if hasInit != (name == "checks") || hasSSH != (name == "checkj") {
 				return fmt.Errorf("wrong initializer or remote target")
 			}
-			if (name == "checks" && size != "2") || (name == "checkj" && size != "1") {
-				return fmt.Errorf("wrong group capacity")
+			if size != "1" || (args[0] == "azure") != (name == "checka") {
+				return fmt.Errorf("wrong group capacity or provider")
+			}
+			if args[0] == "azure" {
+				joined := strings.Join(args, " ")
+				if !strings.Contains(joined, "--subscription test-subscription") || strings.Contains(joined, "--accel") {
+					return fmt.Errorf("wrong Azure provision flags")
+				}
 			}
 			dir := filepath.Join(o.StateDir, name)
 			if err := os.Mkdir(dir, 0700); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(dir, "nodes.json"), []byte("{}"), 0600); err != nil {
+			record := "nodes.json"
+			if args[0] == "azure" {
+				record = "azure-scaleset.json"
+			}
+			if err := os.WriteFile(filepath.Join(dir, record), []byte("{}"), 0600); err != nil {
 				return err
 			}
-			entered <- struct{}{}
-			// Neither create may finish until the other has started. This fails a
-			// sequential implementation, and concurrent writes exercise progress safety.
-			select {
-			case <-entered:
-			case <-time.After(3 * time.Second):
-				return fmt.Errorf("other create did not start")
-			}
+			// All creates must overlap; concurrent output also exercises progress safety.
 			fmt.Fprintln(out, "Creating", name)
 			both.Done()
 			select {
@@ -119,7 +122,10 @@ func TestConcurrentCreatesFinishBeforeFailureCleanup(t *testing.T) {
 		}
 		if args[1] == "remove" {
 			removes++
-			if ctx.Err() != nil || args[3] != "checkj" || !strings.Contains(strings.Join(args, " "), "--abandon-cluster --delete-disks") {
+			joined := strings.Join(args, " ")
+			if ctx.Err() != nil || !strings.Contains(joined, "--abandon-cluster") ||
+				(args[0] == "azure" && (args[3] != "checka" || strings.Contains(joined, "--delete-disks"))) ||
+				(args[0] == "vm" && (args[3] != "checkj" || !strings.Contains(joined, "--delete-disks"))) {
 				t.Fatal("invalid disk cleanup", args, ctx.Err())
 			}
 			return nil
@@ -138,7 +144,7 @@ func TestConcurrentCreatesFinishBeforeFailureCleanup(t *testing.T) {
 		if ctx.Err() != nil {
 			return fmt.Errorf("cleanup inherited canceled context")
 		}
-		if args[len(args)-1] != "--allow-outage" {
+		if args[len(args)-1] != "--allow-outage" || (args[0] == "azure") != (args[3] == "checka") {
 			return fmt.Errorf("cleanup lost shutdown option")
 		}
 		if args[3] == "checks" {
@@ -149,7 +155,7 @@ func TestConcurrentCreatesFinishBeforeFailureCleanup(t *testing.T) {
 
 	var out bytes.Buffer
 	err := runLifecycle(ctx, o, &out, invoke)
-	if err == nil || creates != 2 || stops != 2 || removes != 1 || !strings.Contains(err.Error(), "shutdown checks failed") || !errors.Is(err, context.Canceled) {
+	if err == nil || creates != 3 || stops != 3 || removes != 2 || !strings.Contains(err.Error(), "shutdown checks failed") || !errors.Is(err, context.Canceled) {
 		t.Fatal("cleanup did not retain the failed group and remove the stopped group", err, creates, stops, removes)
 	}
 	if strings.Contains(out.String(), "PASS:") {

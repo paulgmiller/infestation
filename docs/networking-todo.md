@@ -6,8 +6,9 @@ Outstanding networking work. The overall index is [TODO.md](../TODO.md), and
 ## Bootstrap and egress
 
 - [ ] Replace Azure default outbound access with explicit egress. Compare NAT
-  Gateway, outbound load-balancer rules and per-VM public IP with inbound denied
-  against the minimal-infrastructure goals. Test boot with default outbound
+  Gateway with Standard Load Balancer outbound rules for the same deployment
+  and traffic. Prefer NAT Gateway unless the load-balancer option costs less.
+  Use shared egress. Test boot with default outbound
   disabled: DNS, source/registry/module downloads, time synchronization,
   Tailscale control/DERP and direct peer paths. Record cost and failure scope.
   [Azure guidance](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/default-outbound-access).
@@ -23,7 +24,7 @@ Outstanding networking work. The overall index is [TODO.md](../TODO.md), and
 - [ ] Monitor local API readiness and withdraw/drain unhealthy Service hosts.
   Test API failure with a live Tailscale daemon, host loss and reconnection.
 - [ ] Spread redundant CoreDNS pods and test rescheduling during a node outage.
-- [ ] Choose and test NetworkPolicy enforcement for same-node and cross-node
+- [ ] Deferred: choose and test NetworkPolicy enforcement for same-node and cross-node
   traffic; distinguish workload rules from host/tag/subnet access rules.
 - [ ] Measure MTU, loss, throughput and long-lived connections across direct and
   relay paths. Short DISCO samples are not workload performance guarantees.

@@ -147,3 +147,17 @@ before advancing. The default percentage is open.
 Local tests use fake SSH and provider operations to check parallel phases,
 per-target failures, the outage override, and Azure ownership and retry
 behavior. Live guest drain and power-off verification remains outstanding.
+
+### Planned restart-safety check
+
+Routine maintenance will target one CockroachDB node at a time. Resolve the
+owned VM to its CockroachDB cluster and node identity, drain it, and ask
+CockroachDB for its native restart-safety result immediately before powering
+off. Refuse an unsafe, unavailable, or unverified result. Keep the existing
+explicit outage path for intentional shutdowns that can interrupt service.
+
+The result is point-in-time and applies to one node. Operators must coordinate
+concurrent maintenance. A completed drain moves work away from the node
+while its voting replicas remain on disk.
+[CockroachDB node shutdown](https://docs.cockroachlabs.com/docs/v26.2/node-shutdown)
+[Pinned restart-safety implementation](https://github.com/cockroachdb/cockroach/blob/v26.2.7/pkg/server/api_v2.go#L400-L545)

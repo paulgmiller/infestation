@@ -1,6 +1,9 @@
 package e2e
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestLifecycleReadinessRequiresEachSurvivor(t *testing.T) {
 	raw := []byte(`{"items":[{"metadata":{"name":"a"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"b"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"c"},"status":{"conditions":[{"type":"Ready","status":"False"}]}}]}`)
@@ -18,24 +21,31 @@ func TestLifecycleReadinessRequiresEachSurvivor(t *testing.T) {
 }
 
 func TestLifecycleUsesOneGroupPerComputeHost(t *testing.T) {
-	for _, ssh := range []bool{false, true} {
-		plans, group, instance := lifecycleGroups("local", "remote", ssh)
-		total, initializers := 0, 0
-		for _, p := range plans {
-			total += p.size
-			if p.founding {
-				initializers++
+	for _, tc := range []struct {
+		name        string
+		ssh, azure  bool
+		wantGroups  []createPlan
+		wantRestart []string
+	}{
+		{"local", false, false, []createPlan{{"checks", "vm", 3, true, false}}, []string{"--instance", "2", "--wait", "15m"}},
+		{"ssh", true, false, []createPlan{{"checks", "vm", 2, true, false}, {"checkj", "vm", 1, false, true}}, []string{"--instance", "0", "--wait", "15m"}},
+		{"azure", false, true, []createPlan{{"checks", "vm", 2, true, false}, {"checka", "azure", 1, false, false}}, nil},
+		{"both", true, true, []createPlan{{"checks", "vm", 1, true, false}, {"checkj", "vm", 1, false, true}, {"checka", "azure", 1, false, false}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plans := lifecycleGroups("check", tc.ssh, tc.azure)
+			if !slices.Equal(plans, tc.wantGroups) {
+				t.Fatalf("got groups %v, want %v", plans, tc.wantGroups)
 			}
-		}
-		if total != 3 || initializers != 1 {
-			t.Fatal("wrong cluster size or founding authority")
-		}
-		if ssh {
-			if len(plans) != 2 || plans[0].size != 2 || plans[1].size != 1 || group != "remote" || instance != "0" {
-				t.Fatal("wrong split-host layout")
+			target := plans[len(plans)-1]
+			instance := "0"
+			if len(plans) == 1 {
+				instance = "2"
 			}
-		} else if len(plans) != 1 || plans[0].size != 3 || group != "local" || instance != "2" {
-			t.Fatal("wrong single-host layout")
-		}
+			args := target.restartArgs("start", "state", instance)
+			if !slices.Equal(args[6:], tc.wantRestart) {
+				t.Fatalf("unexpected restart command: %v", args)
+			}
+		})
 	}
 }

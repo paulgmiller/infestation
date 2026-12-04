@@ -1,10 +1,15 @@
 # VM lifecycle end-to-end test
 
-`infestation-e2e run` exercises the public CLI with exactly three QEMU servers,
-using one provider group per compute host. With no `--ssh`, it creates one local
-`--size 3` group and restarts instance 2. With `--ssh`, it concurrently creates a
-local `--size 2` group and a remote `--size 1` group, then restarts remote instance
-0. Only the first local server receives `--init`; all three host CockroachDB.
+`infestation-e2e run` exercises the public CLI with exactly three servers.
+Only the first local QEMU server receives `--init`. All servers host CockroachDB.
+
+| Options | Placement | Restart target |
+| --- | --- | --- |
+| Default | Three local QEMU VMs | Local instance 2 |
+| `--ssh HOST` | Two local QEMU VMs and one SSH-backed QEMU VM | Remote instance 0 |
+| `--azure` | Two local QEMU VMs and one Azure VM | Single-instance Azure scale set |
+| `--ssh HOST --azure` | One local QEMU VM, one SSH-backed QEMU VM, and one Azure VM | Single-instance Azure scale set |
+
 It waits for three voting replicas and no learners on every range, including
 system and Kine ranges. It stops only the third VM, checks that the two survivors continue serving SQL
 and Kubernetes/Kine operations for a minute, then starts the same VM and verifies
@@ -29,8 +34,9 @@ API Service approvals and Tailscale SSH access as `core`.
 The test workstation needs Linux x86-64, QEMU/KVM access, sufficient memory for
 three 3072 MiB VMs, outbound connectivity, Tailscale and kubectl. SQL probes use
 the E2E binary's Go PostgreSQL client with the workstation's existing admin leaf
-certificates; no CockroachDB CLI or `e2e-tools` directory is required. The optional
-remote host takes the third VM's memory requirement.
+certificates. Each optional remote placement reduces the workstation's memory
+requirement by one VM. Azure mode requires credentials and a subscription.
+See [Azure authentication](azure-vmss.md#authentication).
 Supply a reusable preauthorized `tag:roach` enrollment key through a private file
 or `TAILSCALE_AUTH_KEY`; do not put key contents in command arguments or commit them.
 
@@ -48,8 +54,7 @@ From the repository root:
 ```sh
 go run ./cmd/infestation-e2e run \
   --tailnet-domain quoll-duck.ts.net \
-  --tailscale-auth-key-file secrets/auth \
-  --ssh millerbase
+  --tailscale-auth-key-file secrets/auth
 ```
 
 Or build it first:
@@ -59,9 +64,10 @@ go build -o bin/infestation-e2e ./cmd/infestation-e2e
 bin/infestation-e2e run --help
 ```
 
-Omit `--ssh` to run all three VMs locally. The CLI prints progress and returns
-zero only when the lifecycle assertions and final shutdown succeed. Interruption
-or a failure still attempts shutdown using an independent cleanup deadline.
+Add `--ssh millerbase` for a second QEMU host, `--azure` for an Azure VM,
+or both for one server on each. The CLI prints progress and returns zero only
+when the lifecycle assertions and final shutdown succeed. Interruption or a
+failure still attempts shutdown using an independent cleanup deadline.
 
 Options:
 
@@ -79,16 +85,24 @@ Options:
 - `--base-image`: trusted local standalone Flatcar qcow2 base; otherwise download
   the pinned image.
 - `--helper-source-ref`: published branch/tag/commit, default `master`.
-- `--ssh`: SSH alias or `user@host` for the third VM.
+- `--ssh`: SSH alias or `user@host` for one QEMU VM.
 - `--ssh-state-dir`: absolute private remote state root.
 - `--ssh-base-image`: trusted base-image path on that remote host; otherwise the
   remote host downloads the pinned image.
+- `--azure`: create one Azure VM in a dedicated scale set.
+- `--azure-subscription`: subscription for Azure mode, defaulting to
+  `AZURE_SUBSCRIPTION_ID`.
+- `--azure-region` and `--azure-sku`: override the Azure provider defaults.
+
 
 The test logs its private workstation state directory and attempts graceful shutdown
 of every test group on success, failure or cancellation, with a bounded cleanup
 deadline. By default it removes owned test VMs and permanently deletes their
 disk overlays after the group's graceful shutdown succeeds, including on the
-SSH host. Groups whose shutdown fails retain their VMs and disks for diagnosis.
+SSH host. In Azure, cleanup stops the owned scale set and removes the owned test
+resource group, including compute, disks and network resources, after stop
+succeeds. Failed shutdowns, including incomplete Azure provisions whose power
+state cannot be confirmed, retain resources and private state for diagnosis.
 Removal explicitly abandons the test database. Run-local downloaded test
 images are deleted only when all VM removals succeed. Shared host image caches,
 supplied base images, logs, credentials and ownership records remain.
@@ -194,16 +208,18 @@ reports cleanup errors and retains disks and state for any group whose shutdown
 fails. Use `--preserve` to retain disks for all groups.
 
 The recorded live run used the environment-gated Go test and external SQL CLI.
-The subsequent standalone CLI extraction and Go-client
-replacement has localhost PostgreSQL/TLS mock coverage, including client
-certificate authentication, verified server TLS, multi-statement results and
-sanitation of SQL failures; the extracted CLI has not yet been rerun against VMs.
+Local tests of the standalone CLI cover all four placements, provider-specific
+arguments, and cleanup after concurrent partial failures. PostgreSQL/TLS mock
+tests cover client certificate authentication, verified server TLS,
+multi-statement results and sanitization of SQL failures. A live run of the
+standalone CLI with Azure remains outstanding.
 
 ## Speed considerations
 
-When there are two compute hosts, concurrent creates overlap group preparation,
-SSH setup and guest boot. A single-host run uses one `--size 3` group. The E2E
-uses per-instance start/stop to restart one VM without shutting down its peers.
+With multiple compute placements, concurrent creates overlap group preparation
+and guest boot. A single-host run uses one `--size 3` group. The E2E uses
+per-instance QEMU start/stop or whole-group Azure start/stop against its
+single-instance test scale set.
 
 Use `--base-image` and `--ssh-base-image` to reuse trusted pinned Flatcar images.
 Without a local override the runner prepares its shared local image once in the
@@ -229,7 +245,7 @@ Further improvements to evaluate:
 The runner uses `log/slog` text records on the normal progress output. Each stage
 emits a `status=started` record followed by a completion record with `duration`
 and `status=success`, `failed` or `canceled`. Per-group records include `group`,
-`size` and whether the create is remote; selected-instance operations identify
+`provider`, `size` and whether the create is remote; selected-instance operations identify
 the group and instance. Logs omit raw error details and credential contents.
 
 Stages cover helper revision resolution, shared local image preparation, overall

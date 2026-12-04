@@ -7,8 +7,8 @@ provider boundary and current implementation.
 
 ## Current priorities
 
-- [ ] Fix Kine/CockroachDB compaction reliability: handle serialization failures
-  by retrying the complete transaction without exiting K3s. See the
+- [ ] Adopt a published K3s release that includes the upstream Kine compaction
+  retry fix. Verify the release embeds the fix before changing the pin. See the
   [pinned-source investigation](docs/bootstrap-troubleshooting.md#kine-compaction-on-the-pinned-k3s-release).
   Test concurrent API writes and multiple servers compacting, retry limits,
   cancellation and unchanged revision/compaction correctness. Investigate slow
@@ -23,13 +23,11 @@ provider boundary and current implementation.
   or workstation-only file hunt. Preserve disks, SSH/Tailscale/K3s identity and
   cluster credentials, and coordinate the separate persistent-disk layout.
 
-- [ ] Add whole-batch, per-range voting-quorum preflight to temporary stop before
-  any power-off. Successful database drains do not establish quorum after the
-  selected batch stops. Check actual voters against live surviving stores,
-  account for already unavailable members and transitional replicas, and refuse
-  unsafe batches without changing replication. Test individually drainable nodes
-  whose combined shutdown loses quorum, preexisting dead voters, partial failures
-  and concurrent membership changes. Keep the explicit outage override separate.
+- [ ] Use CockroachDB's native restart-safety check after draining one database
+  node and immediately before routine power-off. Refuse an unsafe or
+  unverifiable result. Keep the explicit outage path for intentional shutdowns
+  and test rejection of routine multi-node stops. See the
+  [restart-safety design](docs/removal.md#planned-restart-safety-check).
 
 - [ ] Design user-facing CockroachDB licensing setup to replace the shared test
   license default. Preserve an installed operator license, validate private
@@ -67,11 +65,6 @@ provider boundary and current implementation.
   current normal retries require every target identity reachable.
   Coordinate Kubernetes workload drain/API withdrawal and credential custody with
   their separate TODOs. Never lower replication to bypass insufficient capacity.
-- [ ] Reconcile CockroachDB members that have been continuously offline for at
-  least three days. Verify each member's identity and that its disk will never
-  rejoin before decommissioning. Preserve intentionally stopped members. Check
-  quorum and replica placement on the surviving nodes and verify zero remaining
-  replicas on the retired members. See [safe removal](docs/removal.md).
 - [ ] Live-verify typed Azure Go SDK provisioning and lifecycle: credentials and
   subscription selection, VMSS bootstrap, power operations, paginated status,
   canceled/failed creation evidence and retryable owned-group removal. Verify
@@ -93,16 +86,11 @@ provider boundary and current implementation.
   original client workstation. Include desired configuration, version pins,
   Ignition regeneration inputs and provider ownership records as well as secrets;
   locating an old workstation state directory must not be an operational step.
-  Choose an off-workstation authoritative store and independent encrypted
-  recovery copy for CockroachDB
-  CA/signing keys, admin credentials, K3s token and cluster trust/settings. Define
-  authorized operator access from a replacement workstation, encryption/key
-  custody, availability during cluster outages, rotation and recovery. Never make
-  the failed cluster the only source of the secrets needed to restore it. Provider
-  removal/replacement must not delete or regenerate credentials. Joining nodes
-  receive only permitted leaf/join material, never CA signing or long-lived admin
-  keys. Update the workstation-only custody rules when the replacement design is
-  selected; do not distribute signing/admin keys through ordinary node profiles.
+  Publish a versioned, root-only unencrypted bundle on every API server's state
+  disk. Let authenticated `tag:roach` nodes fetch it after enrollment over the
+  tailnet. Verify complete replacements before switching versions and report
+  rollout status. Keep signing and admin keys out of ordinary node profiles.
+  Update the custody rules when this design is implemented.
   Define recovery/discovery of provider ownership metadata so loss of the creator
   workstation does not strand cloud lifecycle operations. Test permanent loss of
   the creator workstation and all its local files: from each surviving node,
@@ -127,7 +115,8 @@ provider boundary and current implementation.
   [tag ownership](https://tailscale.com/docs/features/tags) and
   [CockroachDB v26.2 replication controls](https://docs.cockroachlabs.com/docs/v26.2/configure-replication-zones).
 - [ ] Replace Azure default outbound access with an explicit egress design;
-  evaluate dependency cost, failure scope and NAT traversal.
+  compare NAT Gateway and Standard Load Balancer as described in the
+  [networking TODO](docs/networking-todo.md#bootstrap-and-egress).
 
 ## Consolidate deployment
 
@@ -168,8 +157,9 @@ provider boundary and current implementation.
   [Tailscale Tailnets API](https://tailscale.com/docs/features/tailnets-api).
   Accept an explicitly configured OAuth/federated credential with the `tailnets`
   scope; create the test tailnet, tagged enrollment keys, route/API Service/SSH
-  policies and an isolated test-runner client for SQL/Kubernetes access. Preserve
-  host management connectivity and avoid switching the hosts' normal tailnets.
+  policies and node-to-node SQL/Kubernetes probes. Collect sanitized results
+  through provider consoles. Preserve host management connectivity and avoid
+  switching the hosts' normal tailnets.
   Shut down test compute before revoking keys/deleting the temporary tailnet,
   handle failed/interrupted cleanup, and test isolation and credential redaction.
 
@@ -190,21 +180,16 @@ provider boundary and current implementation.
   subscriptions before claiming cross-subscription zone isolation.
 - [ ] Verify three-node database health and directed workload DNS/HTTP connectivity
   after independent enrollment; Kubernetes Ready alone is insufficient evidence.
-- [ ] Surface host CockroachDB health in Kubernetes and mark database-hosting
-  nodes NotReady when their database/store is unavailable or suspect and cannot
-  accept replicas. Expose actionable Node conditions/events with database node
-  and store IDs, liveness/suspect state, replica-placement blockers and lost-quorum
-  details so `kubectl describe node` explains the failure. Integrate with kubelet
-  readiness without racing its managed Ready condition; define debounce and
-  recovery behavior for transient suspect periods and restore readiness after
-  stable database health. Keep local store health distinct from cluster-wide
-  range health and avoid blocking database recovery when Kubernetes is unavailable.
-  Test that Kubernetes cannot report a database-hosting node Ready while its
-  store remains ineligible due to suspect status, plus recovery and API outages.
+- [ ] Add one companion pod per CockroachDB host. Reflect local database
+  readiness in Pod Ready and stream only the CockroachDB service's journal
+  through pod logs. Use pod requests to reserve database CPU and memory once,
+  expose effective host limits, and enforce them on the database process under
+  systemd. Leave Kubernetes Node readiness unchanged. Test resource accounting,
+  log access, database outages, and recovery.
 - [ ] Validate container DNS, delayed peers, MTU, packet loss and pod routes from
   ordinary tailnet clients. [Detailed networking work](docs/networking-todo.md).
 - [ ] Add readiness-aware API Service withdrawal/failover and redundant DNS.
-- [ ] Choose and test pod NetworkPolicy enforcement.
+- [ ] Deferred: choose and test pod NetworkPolicy enforcement.
 - [ ] Clean up stale tailnet device, route and Service registrations during
   replacement or teardown so they cannot interfere with the tailnet's cluster.
 - [ ] Verify kubeconfig publication across credential renewal.
@@ -289,10 +274,11 @@ provider boundary and current implementation.
 - [ ] Preserve initialization intent and cluster identity across initializer
   replacement/disk loss; test partial joins, lost marker and lost quorum without
   ambiguous reinitialization or new PKI/token. [Bootstrap](docs/bootstrap.md).
-- [ ] Define and test coordinated backup/restore of application data, the Kine
-  database and matching K3s credentials. [Operations targets](docs/operations-plan.md).
-- [ ] Provide an operator-initiated disaster recovery workflow: select and verify
-  a usable backup for restore, or explicitly choose manual loss-of-quorum recovery
+- [ ] Document the application data, CockroachDB/Kine data, and matching
+  credentials required for operator-owned backup and restore. Verify recovery
+  from an operator-supplied backup. [Operations targets](docs/operations-plan.md).
+- [ ] Document and test operator-led disaster recovery: verify a usable backup
+  for the operator to restore, or explicitly choose manual loss-of-quorum recovery
   when no suitable backup exists. Before modifying stores, stop writes and
   snapshot/copy all surviving stores and preserve matching credentials/cluster
   identity. Collect replica information from every surviving store using the

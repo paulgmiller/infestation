@@ -90,14 +90,12 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 	if name == "" {
 		name = fmt.Sprintf("life-%d", time.Now().Unix())
 	}
-	seed, joining := name+"s", name+"j"
-	plans, restartGroup, restartInstance := lifecycleGroups(seed, joining, o.SSH != "")
+	plans := lifecycleGroups(name, o.SSH != "", o.Azure)
+	seed := plans[0].name
+	restart := plans[len(plans)-1]
+	restartInstance := strconv.Itoa(restart.size - 1)
 	domain := o.Domain
 	command := func(args ...string) error { return invoke(ctx, args, out) }
-	attempted := make([]string, 0, len(plans))
-	for _, plan := range plans {
-		attempted = append(attempted, plan.name)
-	}
 	defer func() {
 		cleanup, done := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer done()
@@ -105,12 +103,18 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 			var failures []error
 			removed := true
 			fmt.Fprintln(out, "Shutting down all test VMs")
-			for _, group := range attempted {
-				if _, err := os.Stat(filepath.Join(state, group, "nodes.json")); os.IsNotExist(err) {
+			for _, plan := range plans {
+				group := plan.name
+				// These records are written before provider resources can be created.
+				record := "nodes.json"
+				if plan.provider == "azure" {
+					record = "azure-scaleset.json"
+				}
+				if _, err := os.Stat(filepath.Join(state, group, record)); os.IsNotExist(err) {
 					continue
 				}
 				err := timedStage(cleanup, logger, "shutdown_group", func() error {
-					return invoke(cleanup, []string{"vm", "stop", "--name", group, "--state-dir", state, "--allow-outage"}, out)
+					return invoke(cleanup, append(plan.args("stop", state), "--allow-outage"), out)
 				}, slog.String("group", group))
 				if err != nil {
 					removed = false
@@ -119,7 +123,11 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 				}
 				if !o.Preserve {
 					err := timedStage(cleanup, logger, "remove_group", func() error {
-						return invoke(cleanup, []string{"vm", "remove", "--name", group, "--state-dir", state, "--abandon-cluster", "--delete-disks"}, out)
+						args := append(plan.args("remove", state), "--abandon-cluster")
+						if plan.provider == "vm" {
+							args = append(args, "--delete-disks")
+						}
+						return invoke(cleanup, args, out)
 					}, slog.String("group", group))
 					if err != nil {
 						removed = false
@@ -146,42 +154,21 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 			fmt.Fprintln(out, "FAIL: VM lifecycle or final shutdown; private state retained at", state)
 		}
 	}()
-	create := func(group string, founding bool, size int) (err error) {
-		finish := startStage(ctx, logger, "create_group", slog.String("group", group), slog.Int("size", size), slog.Bool("remote", o.SSH != "" && group == joining))
+	create := func(plan createPlan) (err error) {
+		finish := startStage(ctx, logger, "create_group", slog.String("group", plan.name),
+			slog.String("provider", plan.provider), slog.Int("size", plan.size), slog.Bool("remote", plan.ssh || plan.provider == "azure"))
 		defer func() { finish(err) }()
-		args := []string{"vm", "create", "--name", group, "--state-dir", state, "--tailnet-domain", domain, "--accel", o.Accel, "--wait", "0", "--size", strconv.Itoa(size)}
-		if founding {
-			args = append(args, "--init")
-		} else if o.SSH != "" && group == joining {
-			args = append(args, "--ssh", o.SSH)
-			if o.SSHStateDir != "" {
-				args = append(args, "--ssh-state-dir", o.SSHStateDir)
-			}
-		}
-		if o.AuthKeyFile != "" {
-			args = append(args, "--tailscale-auth-key-file", o.AuthKeyFile)
-		}
-		if o.HelperSourceRef != "" {
-			args = append(args, "--helper-source-ref", o.HelperSourceRef)
-		}
-		image := o.BaseImage
-		if group == joining && o.SSH != "" {
-			image = o.SSHBaseImage
-		}
-		if image != "" {
-			args = append(args, "--base-image", image)
-		}
-		if err := command(args...); err != nil {
-			return fmt.Errorf("create %s: %w; state retained", group, err)
+		if err := command(plan.createArgs(o, state)...); err != nil {
+			return fmt.Errorf("create %s: %w; state retained", plan.name, err)
 		}
 		return nil
 	}
-	fmt.Fprintln(out, "Creating three servers in one provider group per compute host")
+	fmt.Fprintln(out, "Creating three servers across the selected compute hosts")
 	if err := timedStage(ctx, logger, "create_groups", func() error {
 		var creates sync.WaitGroup
 		failures := make([]error, len(plans))
 		for i, plan := range plans {
-			creates.Go(func() { failures[i] = create(plan.name, plan.founding, plan.size) })
+			creates.Go(func() { failures[i] = create(plan) })
 		}
 		creates.Wait()
 		return errors.Join(failures...)
@@ -195,8 +182,16 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 	}
 	kube := filepath.Join(state, seed, "kubeconfig")
 	certs := filepath.Join(state, seed, "pki", "admin")
-	probe := restartGroup + "-" + restartInstance
-	survivors := []string{seed + "-0", seed + "-1"}
+	probe := restart.name + "-" + restartInstance
+	var survivors []string
+	for _, plan := range plans {
+		for i := range plan.size {
+			node := fmt.Sprintf("%s-%d", plan.name, i)
+			if node != probe {
+				survivors = append(survivors, node)
+			}
+		}
+	}
 	all := append(append([]string{}, survivors...), probe)
 	run := func(tool string, args ...string) (string, error) {
 		child, done := context.WithTimeout(ctx, 20*time.Second)
@@ -214,11 +209,29 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 	sql := func(host, query string) ([][]string, error) {
 		return lifecycleSQL(ctx, certs, host+"."+domain+":26257", query)
 	}
+	wait := func(check func() error) error {
+		deadline := time.NewTimer(8 * time.Minute)
+		defer deadline.Stop()
+		for {
+			if err := check(); err == nil {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("lifecycle context expired: %w", ctx.Err())
+			case <-deadline.C:
+				return fmt.Errorf("lifecycle health did not converge; inspect retained state")
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}
 	// Write unique test data through the node that will be stopped; access it
 	// through survivors while it is off and through the same node after restart.
 	if err := timedStage(ctx, logger, "prepare_sql_data", func() error {
-		_, err := sql(probe, "CREATE DATABASE lifecycle; CREATE TABLE lifecycle.public.probe (id INT PRIMARY KEY, value STRING); INSERT INTO lifecycle.public.probe VALUES (1, 'before-stop')")
-		return err
+		return wait(func() error {
+			_, err := sql(probe, "CREATE DATABASE IF NOT EXISTS lifecycle; CREATE TABLE IF NOT EXISTS lifecycle.public.probe (id INT PRIMARY KEY, value STRING); UPSERT INTO lifecycle.public.probe VALUES (1, 'before-stop')")
+			return err
+		})
 	}); err != nil {
 		return err
 	}
@@ -241,22 +254,6 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 			return err
 		}
 		return lifecycleNodesReady([]byte(raw), nodes)
-	}
-	wait := func(check func() error) error {
-		deadline := time.NewTimer(8 * time.Minute)
-		defer deadline.Stop()
-		for {
-			if err := check(); err == nil {
-				return nil
-			}
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("lifecycle context expired: %w", ctx.Err())
-			case <-deadline.C:
-				return fmt.Errorf("lifecycle health did not converge; inspect retained state")
-			case <-time.After(5 * time.Second):
-			}
-		}
 	}
 	if err := timedStage(ctx, logger, "wait_initial_health", func() error { return wait(func() error { return health(all) }) }); err != nil {
 		return err
@@ -301,8 +298,8 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 	}
 	fmt.Fprintln(out, "Stopping only the selected instance; retaining the other two servers")
 	if err := timedStage(ctx, logger, "stop_restart_target", func() error {
-		return command("vm", "stop", "--name", restartGroup, "--state-dir", state, "--instance", restartInstance)
-	}, slog.String("group", restartGroup), slog.String("instance", restartInstance)); err != nil {
+		return command(restart.restartArgs("stop", state, restartInstance)...)
+	}, slog.String("group", restart.name), slog.String("instance", restartInstance)); err != nil {
 		return err
 	}
 	if err := timedStage(ctx, logger, "survivor_outage", func() error {
@@ -330,8 +327,8 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 	}
 	fmt.Fprintln(out, "Starting the same saved VM and checking recovery")
 	if err := timedStage(ctx, logger, "restart_target", func() error {
-		return command("vm", "start", "--name", restartGroup, "--state-dir", state, "--instance", restartInstance, "--wait", "15m")
-	}, slog.String("group", restartGroup), slog.String("instance", restartInstance)); err != nil {
+		return command(restart.restartArgs("start", state, restartInstance)...)
+	}, slog.String("group", restart.name), slog.String("instance", restartInstance)); err != nil {
 		return err
 	}
 	if err := timedStage(ctx, logger, "wait_recovered_health", func() error { return wait(func() error { return health(all) }) }); err != nil {
@@ -418,14 +415,71 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 }
 
 type createPlan struct {
-	name     string
-	size     int
-	founding bool
+	name, provider string
+	size           int
+	founding, ssh  bool
 }
 
-func lifecycleGroups(local, remote string, ssh bool) ([]createPlan, string, string) {
+func lifecycleGroups(name string, ssh, azure bool) []createPlan {
+	plans := []createPlan{{name: name + "s", provider: "vm", size: 3, founding: true}}
 	if ssh {
-		return []createPlan{{local, 2, true}, {remote, 1, false}}, remote, "0"
+		plans[0].size--
+		plans = append(plans, createPlan{name: name + "j", provider: "vm", size: 1, ssh: true})
 	}
-	return []createPlan{{local, 3, true}}, local, "2"
+	if azure {
+		plans[0].size--
+		plans = append(plans, createPlan{name: name + "a", provider: "azure", size: 1})
+	}
+	return plans
+}
+
+func (p createPlan) args(action, state string) []string {
+	return []string{p.provider, action, "--name", p.name, "--state-dir", state}
+}
+
+func (p createPlan) restartArgs(action, state, instance string) []string {
+	args := p.args(action, state)
+	if p.provider == "vm" {
+		args = append(args, "--instance", instance)
+		if action == "start" {
+			args = append(args, "--wait", "15m")
+		}
+	}
+	return args
+}
+
+func (p createPlan) createArgs(o Options, state string) []string {
+	args := append(p.args("create", state), "--tailnet-domain", o.Domain, "--wait", "0", "--size", strconv.Itoa(p.size))
+	if p.founding {
+		args = append(args, "--init")
+	}
+	if o.AuthKeyFile != "" {
+		args = append(args, "--tailscale-auth-key-file", o.AuthKeyFile)
+	}
+	if o.HelperSourceRef != "" {
+		args = append(args, "--helper-source-ref", o.HelperSourceRef)
+	}
+	if p.provider == "azure" {
+		for _, option := range []struct{ flag, value string }{
+			{"--subscription", o.AzureSubscription}, {"--region", o.AzureRegion}, {"--sku", o.AzureSKU},
+		} {
+			if option.value != "" {
+				args = append(args, option.flag, option.value)
+			}
+		}
+		return args
+	}
+	args = append(args, "--accel", o.Accel)
+	image := o.BaseImage
+	if p.ssh {
+		args = append(args, "--ssh", o.SSH)
+		if o.SSHStateDir != "" {
+			args = append(args, "--ssh-state-dir", o.SSHStateDir)
+		}
+		image = o.SSHBaseImage
+	}
+	if image != "" {
+		args = append(args, "--base-image", image)
+	}
+	return args
 }

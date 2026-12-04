@@ -67,60 +67,93 @@ Which compatibility checks must precede each K3s/Flatcar/Cockroach transition?
 
 ## Decisions for the next design round
 
-1. **Quorum during maintenance.** Should temporary stop use a fail-closed,
-   cluster-coordinated preflight that checks the entire reserved stop set against
-   every range immediately before each power operation? I recommend this for
-   routine stops once pinned CockroachDB replica descriptors and store liveness
-   can be checked for complete coverage. Require both voter majorities during a
-   joint configuration, or refuse that stop until the transition finishes. A
-   reservation serializes Infestation operations. CockroachDB's allocator and
-   independent failures can still change the result after the check. If that
-   residual risk is unacceptable, require confirmed evacuation or a stronger
-   database-side guarantee before powering off.
-2. **Credential and recovery custody.** Should we choose one off-cluster
-   authoritative store for signing and administration, with an independently
-   encrypted recovery copy and audited operator access? I recommend making the
-   store recoverable from a replacement workstation while enrolled nodes request
-   scoped material. Decide who controls recovery keys, how the operator regains
-   access during a tailnet or cluster outage, and where to keep matching
-   database backups and provider ownership records. These choices precede
-   rotation, license changes, automated initialization and disaster recovery.
-3. **Reprovision and persistent disks.** Should we build a persisted
-   maintenance workflow above the provider interface, starting with QEMU?
-   I recommend verifying the durable-state disk and node identities before
-   touching the OS disk, recording maintenance intent before the first side
-   effect, and resuming through verified drain, API withdrawal, reset, rejoin
-   and uncordon. Decide the disk ownership and retention model before adding
-   Azure reimage or provider scale-in.
-4. **Kine distribution.** Should the compaction retry be fixed upstream and
-   deployed through a published K3s release? I recommend that route. Decide if
-   the incident warrants maintaining a patched, provenance-checked K3s artifact
-   while the upstream release is pending.
-5. **Azure egress.** Should we evaluate NAT Gateway as the first explicit
-   private-subnet option? I recommend comparing recurring cost, failure scope,
-   and direct versus relayed Tailscale paths against per-VM public IPs with
-   explicit inbound denial. Include outbound-only load balancing only if its
-   resource dependency is acceptable.
-6. **QMP integration.** Should we seek an upstream go-qemu API that accepts a
-   caller-owned connection, with a pinned fork as a fallback? I recommend
-   retaining the existing transport until the replacement supports caller-owned
-   dialing, timeouts and cancellation throughout handshake and commands.
-   See the [go-qemu socket monitor](https://github.com/digitalocean/go-qemu/blob/master/qmp/socket.go).
-7. **Live test authorization.** Which environment can be provisioned, rebooted,
-   or disrupted for validation? I recommend an explicitly disposable mixed
-   QEMU/Azure cluster with separate test credentials. Start with unattended
-   bootstrap and lifecycle, then verify endpoint failover, contributor loss,
-   native arm64, licensing duration, and backup/recovery in separate scenarios.
-8. **Database admission and health.** Should the first release report local
-   store health and placement eligibility without changing kubelet readiness?
-   I recommend starting with a diagnostic condition and measuring transient
-   suspect periods before using scheduling taints or tying store health to
-   kubelet readiness. Agree on the minimum workload headroom, storage latency
-   thresholds and contributor failure domains before enforcing admission
-   or changing replica placement.
-9. **Tailnet automation.** Should an explicit workstation command own test
-   tailnet setup and reviewable policy merges? I recommend keeping admin
-   credentials on the workstation, preserving its normal daemon and routes,
-   and fencing cleanup by immutable device and Service ownership. Decide
-   how an isolated runner gets DNS, SSH and SQL access before creating
-   temporary tailnets automatically.
+### Agreed direction
+
+- **Routine stop.** Gracefully drain one database node and use CockroachDB's
+  native restart-safety check immediately before power-off. Keep the separate
+  explicit outage path. Routine batch stops, a custom range scanner, and a
+  shared reservation are outside this design. The result is point-in-time.
+- **Recovery custody.** Every API server retains a root-only, unencrypted
+  bundle on its persistent state disk, separate from its runtime credentials.
+  The initializing operator may keep a copy. Authenticated `tag:roach` nodes
+  can request the bundle over the tailnet after ordinary enrollment, including
+  workers. Tailnet administrators control tag assignment. Publish complete
+  versioned bundles atomically, keep the last complete copy during a failed
+  update, and report rollout status before retiring the previous version.
+  Access to a bundle confers cluster administration. This design supersedes
+  workstation-only custody when implemented. Ordinary node profiles continue
+  to carry only material needed for enrollment.
+- **Backup responsibility.** Infestation can store cluster records in
+  CockroachDB. Operators own backup destinations, schedules, restores, and
+  copies of state outside the database. Document the recovery inputs rather
+  than adding backup orchestration.
+- **QEMU reprovisioning.** Start with new groups using separate OS and state
+  disks. Persist the owned disk's serial, filesystem UUID, and node identity.
+  Only explicit fresh create may initialize a blank owned disk. Reprovisioning
+  must verify existing state before resetting the OS and stop before services
+  start when verification fails. Retain state disks on ordinary removal even
+  when OS disks are deleted. Require an explicit state-disk deletion request.
+  Existing single-disk groups do not need migration.
+- **State and cache.** Retain CockroachDB, Tailscale, K3s node credentials and
+  registration state, machine and SSH identity, and supported node-local
+  volumes. Reuse container image caches when compatible and give them a
+  bounded, independently disposable filesystem or volume. Keep CockroachDB
+  space protected. Let kubelet manage its own unused images.
+- **CockroachDB companion pod.** Run one per CockroachDB host. Reflect its
+  local database readiness in the pod, expose only the database service's
+  journal through pod logs, and account for host database capacity through
+  Kubernetes requests. Systemd enforces the actual CPU and memory limits.
+  Account for capacity once. Leave Kubernetes Node readiness alone. Operators
+  inspect each pod directly.
+- **Replica placement and dead nodes.** Start with three voters. Verify that
+  each range, including system and Kine ranges, can survive loss of any one
+  of three distinct contributor failure domains before claiming that property.
+  Let CockroachDB detect dead stores and repair placement. Permanent removal
+  remains an explicit checked decommission.
+- **Licensing.** Replace the shared prototype default with an operator-supplied
+  license or explicit unlicensed test operation. Preserve an installed license
+  and report license and throttling status without exposing the key.
+- **Kine and QMP.** Use published K3s builds and verify that a release contains
+  the compaction retry fix before changing the pin. Keep the current QMP
+  transport until go-qemu can preserve bounded handshakes, command deadlines,
+  and cancellation.
+- **Azure egress.** Prefer NAT Gateway unless Standard Load Balancer costs
+  less in the target region for the same deployment and traffic. Require both
+  options to pass the same connectivity checks. Exclude per-VM public IPs.
+- **Private API failover.** Advertise the Tailnet API Service only from locally
+  ready API servers. Withdraw during unhealthiness and planned maintenance,
+  restore after stable readiness, and preserve the existing TLS passthrough.
+- **Live test topology.** Default to local QEMU with independent Azure and
+  SSH-backed QEMU options. On isolated test tailnets, the VMs probe one another
+  and publish bounded, sanitized results over provider console access. Keep
+  workstation credentials and the normal tailnet connection on the workstation.
+  Preview policy changes and scope cleanup to owned resources. If compute
+  shutdown cannot be confirmed, keep the tailnet and enrolled devices reachable
+  for retry while revoking unneeded enrollment keys.
+- **Bootstrap and helper distribution.** Keep explicit `--init` and the pinned
+  source build for the guest helper. Measure cold boots on amd64 and arm64.
+  Automatic self-formation and NetworkPolicy are deferred.
+
+### Open questions
+
+- Choose exact per-node resource budgets and a sizing workload before tuning
+  CPU and memory defaults.
+- Decide the rolling-upgrade rollout and recovery policy beyond the first
+  single-node QEMU reprovision.
+- Decide the public ingress availability and TLS model.
+- Choose the precise recovery bundle contents, recovery procedure, and
+  initial publication workflow. Test recovery independently of the original
+  workstation.
+
+### Implementation handoff
+
+| Work | First deliverable and verification |
+| --- | --- |
+| Native restart guard | Add the post-drain check to the QEMU and Azure stop boundary in `internal/vm/drain.go` and `internal/vm/azure.go`. Resolve owned node identity, verify the pinned endpoint's local TLS and response contract, and refuse multi-node routine stops before any drain. Fake the endpoint and provider to test false, unknown, timeout, identity mismatch, and success sequencing. |
+| API Service readiness | Replace the one-shot server advertisement in `internal/ignition/generate.go` with a guest reconciler. Use bounded local readiness checks and a persistent maintenance marker that overrides health. Test flapping, stale advertisements after restart, worker exclusion, and failed withdrawal. Then wire withdrawal into stop, removal, and reprovision before compute mutations. |
+| QEMU state disks | Land saved ownership, stable attachment identity, fresh-create-only initialization, verified mounting, and retention together before exposing the new layout. Prove early machine-ID and SSH identity restoration. Build the checkpointed OS swap afterward. Test interruption, wrong or detached disks, refusal to format on replacement, and separate deletion authorization. |
+| CockroachDB companion | Start with an unprivileged companion manifest and a narrow guest interface for health and sanitized service logs. Verify the actual Docker container's cgroup limits, since constraining the service wrapper alone can miss the container. Test Pod Ready, log scope, and single-count scheduler requests with explicit test budgets. |
+| Licensing | Remove the shared SQL default. Add private initializer input and a mutually exclusive explicit test mode. Retain an existing SQL license and test retry after commit. Settle private delivery for shared Azure profiles before permitting a key in Azure creation. |
+| Isolated E2E | Start with a versioned serial record, node-to-node probes, and local QEMU collection. Test run IDs, exact directed coverage, malformed output, and redaction. Add ownership-checked SSH collection and Azure boot diagnostics afterward, then connect tailnet creation, preview, and retryable cleanup. |
+| Recovery bundles | Define a versioned manifest and a root-only atomic install on API state disks. Then design initial publication, tag-authenticated transfer, and rotation with explicit tests for interrupted writes, unauthorized peers, and offline recovery. Update the old custody rule together with the implementation. |
+| Contributor placement and Azure egress | Audit actual voter placement before enforcing three distinct contributor failure domains. For egress, compare NAT Gateway and Standard Load Balancer for the same region, uptime, and traffic. Require the same bootstrap and Tailscale tests for both. |

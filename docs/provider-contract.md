@@ -26,6 +26,7 @@ The current capabilities are explicit:
 | Ignition delivery | Private file per VM via QEMU fw_cfg | Private SDK customData using the first node's shared profile; IMDS derives instance identity |
 | Image | Prepared local Flatcar qcow2 | Pinned Flatcar marketplace image |
 | Persistent root disk | 20 GiB overlay | 32 GiB managed OS disk |
+| Separately attached node-state disk | Unimplemented | Unimplemented |
 | Temporary stop | CockroachDB drain, then graceful QEMU power-off; disks retained | CockroachDB drain, then selected instance deallocation; disks retained |
 | Compute removal | Retains overlay unless deletion explicitly requested | Deletes owned resource group, including OS disks |
 | Egress | QEMU user networking (SLIRP NAT) | Azure default outbound access, an unresolved prototype limitation |
@@ -50,6 +51,33 @@ the ownership-checked helper protocol.
 Temporary stop gates each VM power-off on its database drain unless
 `--allow-outage` is specified. A drain does not establish batch quorum. See
 [temporary stops](removal.md#temporary-stops).
+
+## Storage prerequisite for reprovisioning
+
+The planned provider `reprovision` operation requires an independently attached
+and verified durable node-state disk before replacing an OS disk. Its first
+target is newly created QEMU groups. Existing single-disk groups are outside
+that operation. The current QEMU `upgrade` command performs a configuration
+reset on the existing overlay and has its own
+[retained-path checks](upgrading.md).
+
+QEMU currently saves one `disk.qcow2` per node and verifies the running process
+against that disk and its private QMP socket. Before supporting reprovisioning,
+fresh create must record a distinct node-state disk and attach it with a stable
+guest-visible identity. Start, stop and removal must verify both attachments
+against the saved node and give the state disk an independent retention policy.
+The guest must verify the mounted device and the existing node-state identity
+before starting CockroachDB, Tailscale or K3s. A path's presence on the new OS
+disk alone provides no identity evidence.
+
+The fresh installation profile must place the database store, Tailscale state,
+K3s state and supported local volumes, machine and SSH identities, leaf
+credentials, and bootstrap markers on the durable disk. First boot may
+initialize a new owned state disk. Replacement must mount the verified disk
+without formatting it and fail before bootstrapping if it is absent, empty,
+or belongs to another node. The current retained-path profile renderer rejects
+Ignition disk and filesystem declarations and cannot serve as the replacement
+profile for this layout.
 
 The contract currently lives alongside the existing implementations in
 `internal/vm`; Azure now uses typed Go SDK clients while QEMU still uses the handwritten QMP
