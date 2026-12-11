@@ -44,7 +44,7 @@ func ReprovisionMemory(previous []byte, goMemory, sqlMemory string) ([]byte, err
 // Release pins the software delivered by a configuration reset. Flatcar's OS
 // payload is staged separately; database format upgrades remain unsupported.
 type Release struct {
-	K3s, Tailscale, Cockroach, HelperCommit string
+	K3s, Tailscale, Cockroach, HelperCommit, KineCommit string
 }
 
 // ReprovisionRelease prepares a retained-state reset for one joining server.
@@ -118,6 +118,12 @@ func reprovision(previous []byte, goMemory, sqlMemory string, release *Release) 
 		for _, file := range doc.Storage.Files {
 			if file.Path == "/opt/infestation/build-helper" {
 				continue
+			}
+			if file.Path == "/opt/infestation/build-kine" {
+				file, err = kineBuildFile(release.KineCommit, DefaultHelperBuilderImage)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if file.Path == "/etc/extensions/k3s.raw" {
 				file.Contents.Source = ptr(fmt.Sprintf("https://extensions.flatcar.org/extensions/k3s-%s-%s.raw", release.K3s, cfg.Cluster.Architecture))

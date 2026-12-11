@@ -366,3 +366,27 @@ esac
 		})
 	}
 }
+
+func TestStandaloneKineUpgradeCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	commit := strings.Repeat("a", 40)
+	path := filepath.Join(dir, upgradeDirName(commit), "progress.json")
+	record := upgradeRecord{KineCommit: commit, Stage: "started"}
+	if err := fsutil.WriteJSON(path, record); err != nil {
+		t.Fatal(err)
+	}
+	// Even with the branch unavailable, resume from the recorded target.
+	got, err := upgradeTarget(context.Background(), dir, nil)
+	if err != nil || got != commit {
+		t.Fatalf("resume target %q, error %v", got, err)
+	}
+	record.Stage = "complete"
+	if err := fsutil.WriteJSON(path, record); err != nil {
+		t.Fatal(err)
+	}
+	_, _, profile := upgradeFixture(t) // Embedded Kine needs no upstream lookup.
+	got, err = upgradeTarget(context.Background(), dir, profile)
+	if err != nil || got != "" {
+		t.Fatalf("new operation selected stale target %q, error %v", got, err)
+	}
+}

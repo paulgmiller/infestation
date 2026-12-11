@@ -26,7 +26,10 @@ func TestStandaloneKineJoinProfiles(t *testing.T) {
 				n.Role, n.ServerURL, n.DatastoreHost = "worker", "https://api.example.ts.net:443", ""
 			}
 			c.Nodes = []cluster.Node{n}
-			b := Bootstrap{StandaloneKine: tc.optIn, HelperSourceCommit: strings.Repeat("a", 40), TailscaleAuthKey: "tskey-auth-TEST"}
+			b := Bootstrap{HelperSourceCommit: strings.Repeat("a", 40), TailscaleAuthKey: "tskey-auth-TEST"}
+			if tc.optIn {
+				b.KineCommit = strings.Repeat("b", 40)
+			}
 			doc, err := Render(c, n, t.TempDir(), "", b)
 			if err != nil {
 				t.Fatal(err)
@@ -57,7 +60,7 @@ func TestStandaloneKineJoinProfiles(t *testing.T) {
 				t.Fatal("incorrect Kine startup ordering")
 			}
 			build := profileScript(t, doc, "/opt/infestation/build-kine")
-			for _, want := range []string{"https://github.com/paulgmiller/kine.git " + kineCommit, "sha256sum -c --status kine-build.sha256", "-o /out/kine .", DefaultHelperBuilderImage} {
+			for _, want := range []string{"https://github.com/k3s-io/kine.git " + b.KineCommit, "sha256sum -c --status kine-build.sha256", "-o /out/kine .", DefaultHelperBuilderImage} {
 				if !strings.Contains(build, want) {
 					t.Fatalf("Kine build missing %q", want)
 				}

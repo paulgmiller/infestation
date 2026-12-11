@@ -53,7 +53,13 @@ During a partial group rollout, each saved per-node profile records its own pins
 The group inventory pins advance after every instance profile has converged.
 
 Progress and recovery files live privately inside the selected VM directory at
-`upgrade-v1.37.1-k3s1/`. Rerun the same command after correcting a failure. The VM
+`upgrade-v1.37.1-k3s1/` for embedded Kine or
+`upgrade-v1.37.1-k3s1-kine-<commit>/` for standalone Kine. Standalone
+upgrades resolve upstream `k3s-io/kine`'s `master` at the start of each
+instance upgrade and print the chosen commit. The guest builds that commit
+after reset. A resumed upgrade uses its saved commit even if `master` moves. Before
+uncordoning, the command checks the build identity, file checksum and running
+Kine executable. Rerun the same command after correcting a failure. The VM
 may already have the target Flatcar update staged by update-engine; the command
 reuses a matching pending payload instead of calling `flatcar-update` again.
 A different pending version blocks the upgrade without discarding that payload.
@@ -800,3 +806,49 @@ To roll back, move that file out of the drop-in directory, run
 one node at a time. The existing 70-series override selects the previous
 guarded build. Verify the running checksum, local API and namespace identity
 after each switch.
+
+### Standalone Kine rollout, 2026-12-02 UTC
+
+Beeline-0, basementline-0 and basementline-1 switched from `997e8b40` to
+[`f67e18bb`](https://github.com/paulgmiller/kine/commit/f67e18bb6028381cd135fe082a79609e21bd8b2d)
+between 18:02 and 18:04 UTC. The Linux/amd64 binary was built once with the
+profile's pinned Go 1.26.10 image and build flags. Tailscale SSH delivered it
+to each server. Each switch updated `/opt/infestation/kine`, `build-kine`,
+`kine-build.identity` and `kine-build.sha256`, then restarted
+`infestation-kine.service`. All three running binaries had SHA-256
+`180b26fe9e2ba00f6ee4c458f1b3c0cc7bfa9ea7ada1708b10dbe328b8024f7e`.
+Each direct API returned ready and served the original kube-system namespace
+UID. Each K3s process kept its PID through its server's switch.
+
+The four previous files are in
+`/opt/infestation/.kine-rollout-f67e18bb/previous/` on each server. To roll
+back, stage copies of those files in the same filesystem, rename them into
+`/opt/infestation/`, and restart the Kine unit. Verify its running checksum
+and direct API readiness before moving to the next server.
+
+This service-level rollout persisted across normal reboots. At 18:06 UTC the
+database had one compaction marker and its watermark had advanced from
+219,011 to 219,954. Basementline-0 logged the committed batch. The service
+rollout left the original VM Ignition profiles in place.
+
+### Immutable standalone Kine canary, 2026-12-02 UTC
+
+On the owning QEMU host, `infestation vm upgrade --name basementline --instance 1`
+applied the same Kine revision through a retained-state reset. Before the
+drain, CockroachDB reported all three members live and available and all 60
+ranges had all three voters. The command drained the node, stopped QEMU,
+checked the 7.4 GiB offline disk copy and booted the replacement profile.
+
+The guest rebuilt Kine from the pinned source. Its running binary matched
+SHA-256 `180b26fe9e2ba00f6ee4c458f1b3c0cc7bfa9ea7ada1708b10dbe328b8024f7e`.
+The saved boot and export profiles matched and contained the new pin. The
+upgrade verified the retained identities and uncordoned basementline-1.
+Its direct API returned ready and served the original kube-system namespace
+UID. All three nodes were Ready.
+
+The same command with `--instance 0` subsequently drained, reset, verified
+and uncordoned basementline-0. Both joining servers recorded a completed
+checkpoint for `f67e18bb` and matching boot and export profiles. The three
+running Kine executables had the checksum above, every direct API returned
+ready, and CockroachDB reported all three members live and available.
+Beeline-0 retained its earlier service-level rollout and founding profile.

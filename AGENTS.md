@@ -46,6 +46,9 @@ Infestation is one Go module at this repository root. Read README.md first.
   Refactoring permits local source/state-path migrations, not recreating deleted
   cloud resources or starting stopped VMs. Preserve local VM disks and private
   state unless deletion is explicitly requested.
+- Use the immutable VM upgrade path for deployed software changes. Build
+  pinned guest components from the Ignition profile. Copying a binary onto
+  a running guest is a last resort.
 - Keep state, credentials, generated Ignition and kubeconfigs ignored/private.
   Do not log keys, auth URLs, raw daemon preferences or kubeconfig contents.
 - `api_tailnet_hostname` declares a shared SAN and host API Service forwarder on

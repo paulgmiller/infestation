@@ -231,7 +231,7 @@ func TestSharedScaleSetProfileBuildsIdentityBeforeEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := ignition.Bootstrap{StandaloneKine: true, HelperSourceCommit: strings.Repeat("a", 40), JoinBundle: bundle, Credential: credential, TailscaleAuthKey: "tskey-auth-TEST", ScaleSet: &nodebootstrap.ScaleSet{Name: "pool", Group: "pool-rg", Location: "westus2", Initialize: true}}
+	b := ignition.Bootstrap{KineCommit: strings.Repeat("b", 40), HelperSourceCommit: strings.Repeat("a", 40), JoinBundle: bundle, Credential: credential, TailscaleAuthKey: "tskey-auth-TEST", ScaleSet: &nodebootstrap.ScaleSet{Name: "pool", Group: "pool-rg", Location: "westus2", Initialize: true}}
 	doc, err := ignition.Render(c, c.Nodes[0], state, token, b)
 	if err != nil {
 		t.Fatal(err)

@@ -228,13 +228,24 @@ func groupProvider(dir string) (string, error) {
 	return "qemu", nil
 }
 
+func (o ClusterOptions) resolveKineCommit(ctx context.Context) (string, error) {
+	if !o.StandaloneKine || o.Agent {
+		return "", nil
+	}
+	return ignition.ResolveKineCommit(ctx)
+}
+
 func prepareCluster(ctx context.Context, o ClusterOptions, dir string, c cluster.Config, out io.Writer) error {
 	key, err := authKey(o.Options)
 	if err != nil {
 		return err
 	}
+	kineCommit, err := o.resolveKineCommit(ctx)
+	if err != nil {
+		return err
+	}
 	b := ignition.Bootstrap{
-		StandaloneKine:     o.StandaloneKine,
+		KineCommit:         kineCommit,
 		HelperBuilderImage: o.HelperBuilderImage,
 		TailscaleAuthKey:   key,
 		TailscaleEndpoints: o.directEndpoints,

@@ -30,6 +30,7 @@ const CockroachImage = "cockroachdb/cockroach:v26.2.7"
 
 type upgradeRecord struct {
 	Node, Stage, HelperCommit, Identity, TailID, DatabaseIdentity string
+	KineCommit                                                    string
 	Profile                                                       []byte
 }
 
@@ -99,6 +100,59 @@ func upgradeTransition(current string) error {
 
 func upgradeProfilePath(dir, name string) string { return filepath.Join(dir, name, "config.ign") }
 
+// A Kine-only release can share the same K3s version as its predecessor.
+func upgradeKineCommit(ctx context.Context, profile []byte) (string, error) {
+	doc, report, err := ignitionconfig.Parse(profile)
+	if err != nil || report.IsFatal() {
+		return "", fmt.Errorf("invalid owned Ignition profile")
+	}
+	for _, file := range doc.Storage.Files {
+		if file.Path == "/opt/infestation/build-kine" {
+			return ignition.ResolveKineCommit(ctx)
+		}
+	}
+	return "", nil
+}
+
+func upgradeDirName(kineCommit string) string {
+	name := "upgrade-" + strings.ReplaceAll(K3sVersion, "+", "-")
+	if kineCommit != "" {
+		name += "-kine-" + kineCommit
+	}
+	return name
+}
+
+// The caller holds the VM lifecycle lock. Resume the recorded Kine commit
+// before consulting master, which may have moved since the initial drain.
+func upgradeTarget(ctx context.Context, vmDir string, profile []byte) (string, error) {
+	records, err := filepath.Glob(filepath.Join(vmDir, "upgrade-*", "progress.json"))
+	if err != nil {
+		return "", err
+	}
+	var pending *upgradeRecord
+	for _, path := range records {
+		var record upgradeRecord
+		if err := fsutil.ReadJSON(path, &record); err != nil {
+			return "", err
+		}
+		if record.Stage == "complete" {
+			continue
+		}
+		dir := filepath.Dir(path)
+		if filepath.Base(dir) != upgradeDirName(record.KineCommit) {
+			return "", fmt.Errorf("unfinished upgrade in %s; resume its release before starting another", dir)
+		}
+		if pending != nil {
+			return "", fmt.Errorf("multiple unfinished upgrades in %s", vmDir)
+		}
+		pending = &record
+	}
+	if pending != nil {
+		return pending.KineCommit, nil
+	}
+	return upgradeKineCommit(ctx, profile)
+}
+
 // Upgrade applies this binary's pins to exactly one owned QEMU server. It is a
 // temporary retained-store reset, not decommissioning or a cluster orchestrator.
 // A successful CockroachDB drain is required; it is not a quorum certificate.
@@ -131,15 +185,6 @@ func Upgrade(ctx context.Context, o Options, out io.Writer) error {
 	host := c.NodeAddress(n)
 	vmDir := filepath.Join(dir, n.Name)
 	sourcePath := upgradeProfilePath(dir, n.Name)
-	backup := filepath.Join(vmDir, "upgrade-"+strings.ReplaceAll(K3sVersion, "+", "-"))
-	if err := fsutil.PrivateDir(backup); err != nil {
-		return err
-	}
-	lock, err := lockMachine(backup)
-	if err != nil {
-		return fmt.Errorf("another upgrade is running: %w", err)
-	}
-	defer lock.Close()
 	vmLock, err := lockMachine(vmDir)
 	if err != nil {
 		return err
@@ -153,6 +198,14 @@ func Upgrade(ctx context.Context, o Options, out io.Writer) error {
 	previous, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return fmt.Errorf("read owned instance profile: %w", err)
+	}
+	kineCommit, err := upgradeTarget(ctx, vmDir, previous)
+	if err != nil {
+		return err
+	}
+	backup := filepath.Join(vmDir, upgradeDirName(kineCommit))
+	if err := fsutil.PrivateDir(backup); err != nil {
+		return err
 	}
 	source, err := profileNode(previous)
 	if err != nil {
@@ -196,7 +249,7 @@ func Upgrade(ctx context.Context, o Options, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		profile, err := ignition.ReprovisionRelease(previous, ignition.Release{K3s: K3sVersion, Tailscale: TailscaleVersion, Cockroach: CockroachImage, HelperCommit: commit})
+		profile, err := ignition.ReprovisionRelease(previous, ignition.Release{K3s: K3sVersion, Tailscale: TailscaleVersion, Cockroach: CockroachImage, HelperCommit: commit, KineCommit: kineCommit})
 		if err != nil {
 			return err
 		}
@@ -204,7 +257,7 @@ func Upgrade(ctx context.Context, o Options, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		r = upgradeRecord{Node: n.Name, HelperCommit: commit, Profile: profile}
+		r = upgradeRecord{Node: n.Name, HelperCommit: commit, KineCommit: kineCommit, Profile: profile}
 		if err := fsutil.CreatePrivateFile(filepath.Join(backup, "original.ign"), previous); err != nil && !os.IsExist(err) {
 			return err
 		}
@@ -220,6 +273,9 @@ func Upgrade(ctx context.Context, o Options, out io.Writer) error {
 		}
 	}
 	fmt.Fprintf(out, "%s: target Flatcar %s, K3s %s, Tailscale %s, %s; helper %s\n", n.Name, FlatcarVersion, K3sVersion, TailscaleVersion, CockroachImage, r.HelperCommit)
+	if r.KineCommit != "" {
+		fmt.Fprintln(out, n.Name+": standalone Kine", r.KineCommit)
+	}
 	fmt.Fprintln(out, "One-node upgrade uses CockroachDB drain; it does not certify surviving range quorum.")
 	if r.Stage == "prepared" {
 		// Refuse local data paths the retained-state reset would erase.
@@ -616,6 +672,14 @@ func verifyUpgrade(ctx context.Context, host string, r upgradeRecord) error {
 	}
 	if identity != r.Identity || tail != r.TailID || db != r.DatabaseIdentity {
 		return fmt.Errorf("retained node identity changed")
+	}
+	if r.KineCommit != "" {
+		check := "cd /opt/infestation && test \"$(cat kine-build.identity)\" = " + shellQuote(ignition.HelperBuildIdentity(r.KineCommit, "")) +
+			" && sha256sum -c --status kine-build.sha256 && systemctl is-active --quiet infestation-kine.service" +
+			" && test /proc/$(systemctl show -p MainPID --value infestation-kine.service)/exe -ef kine"
+		if _, err := upgradeSSH(ctx, host, check, nil); err != nil {
+			return fmt.Errorf("standalone Kine has not converged to %s: %w", r.KineCommit, err)
+		}
 	}
 	script := "set -eu\n. /etc/os-release\ntest \"$VERSION_ID\" = " + shellQuote(FlatcarVersion) + "\ntest \"$(/usr/bin/docker inspect --format '{{.Config.Image}}' cockroachdb)\" = " + shellQuote(CockroachImage) + "\n/usr/local/bin/k3s --version\n/usr/bin/tailscale version\ncat /opt/infestation/helper-build.identity\n/usr/local/bin/k3s kubectl get --raw=/readyz\n/usr/local/bin/k3s kubectl get node " + shellQuote(r.Node) + " -o json"
 	raw, err := upgradeSSH(ctx, host, script, nil)

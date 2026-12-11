@@ -69,7 +69,11 @@ func exportProxmox(ctx context.Context, o ClusterOptions, destination string, ou
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	doc, err := ignition.Render(c, c.Nodes[0], "", "", ignition.Bootstrap{StandaloneKine: o.StandaloneKine, HelperSourceCommit: commit, HelperBuilderImage: o.HelperBuilderImage, TailscaleAuthKey: key})
+	kineCommit, err := o.resolveKineCommit(ctx)
+	if err != nil {
+		return err
+	}
+	doc, err := ignition.Render(c, c.Nodes[0], "", "", ignition.Bootstrap{KineCommit: kineCommit, HelperSourceCommit: commit, HelperBuilderImage: o.HelperBuilderImage, TailscaleAuthKey: key})
 	if err != nil {
 		return err
 	}

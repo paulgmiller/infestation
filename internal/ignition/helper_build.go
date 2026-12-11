@@ -27,29 +27,34 @@ var builderImagePattern = regexp.MustCompile(`^(docker.io/library/)?golang:[0-9]
 func ResolveHelperSource(ctx context.Context, ref string) (string, error) {
 	return resolveHelperSource(ctx, ref, http.DefaultClient)
 }
+
 func resolveHelperSource(ctx context.Context, ref string, client *http.Client) (string, error) {
 	if ref == "" {
 		ref = DefaultHelperSourceRef
 	}
+	return resolveSourceCommit(ctx, "paulgmiller/infestation", ref, client)
+}
+
+func resolveSourceCommit(ctx context.Context, repo, ref string, client *http.Client) (string, error) {
 	if sourceCommitPattern.MatchString(ref) {
 		return ref, nil
 	}
 	if len(ref) > 200 {
-		return "", fmt.Errorf("helper source reference is too long")
+		return "", fmt.Errorf("source reference is too long")
 	}
 	child, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(child, "GET", "https://api.github.com/repos/paulgmiller/infestation/commits/"+url.PathEscape(ref), nil)
+	req, err := http.NewRequestWithContext(child, "GET", "https://api.github.com/repos/"+repo+"/commits/"+url.PathEscape(ref), nil)
 	if err != nil {
 		return "", err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("resolve helper source: %w", err)
+		return "", fmt.Errorf("resolve %s source: %w", repo, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("resolve helper source: GitHub HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("resolve %s source: GitHub HTTP %d", repo, resp.StatusCode)
 	}
 	var result struct {
 		SHA string `json:"sha"`

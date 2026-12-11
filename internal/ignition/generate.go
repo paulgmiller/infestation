@@ -155,7 +155,7 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 			doc.Storage.Files = append(doc.Storage.Files, file)
 		}
 	}
-	standalone := !n.Worker() && len(options) > 0 && options[0].StandaloneKine
+	standalone := !n.Worker() && len(options) > 0 && options[0].KineCommit != ""
 	conf := fmt.Sprintf("token: %s\nnode-name: %s\nnode-ip: %s\n", quoted(token), quoted(n.Name), quoted(n.IP))
 	if n.Worker() {
 		server := n.ServerURL
@@ -193,7 +193,7 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 		}
 		sqlEndpoint := "postgres://kine@" + net.JoinHostPort(host, "26257") + "/kubernetes?sslmode=verify-full"
 		if standalone {
-			if err := standaloneKineProfile(&doc, sqlEndpoint, options[0].HelperBuilderImage, c.DiscoverPeers); err != nil {
+			if err := standaloneKineProfile(&doc, sqlEndpoint, options[0].KineCommit, options[0].HelperBuilderImage, c.DiscoverPeers); err != nil {
 				return doc, err
 			}
 			conf += "datastore-endpoint: " + quoted(kineSocket) + "\n"

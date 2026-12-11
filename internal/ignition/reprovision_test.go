@@ -94,3 +94,37 @@ func TestReprovisionRefusesDestructiveOrInitializingProfiles(t *testing.T) {
 		t.Fatal("memory flag injection accepted")
 	}
 }
+
+func TestReleaseReprovisionsStandaloneKineBuild(t *testing.T) {
+	release := Release{K3s: "v1.37.1+k3s1", Tailscale: "v1.104.2", Cockroach: "cockroachdb/cockroach:v26.2.7", HelperCommit: strings.Repeat("b", 40), KineCommit: strings.Repeat("c", 40)}
+	for _, standalone := range []bool{false, true} {
+		doc := reprovisionFixture(t)
+		if standalone {
+			doc.Storage.Files = append(doc.Storage.Files, File("/opt/infestation/build-kine", []byte("old build script"), 0755))
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err = ReprovisionRelease(raw, release)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, _, err := config.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, file := range profile.Storage.Files {
+			if file.Path == "/opt/infestation/build-kine" {
+				found = true
+				if !strings.Contains(profileScript(t, profile, file.Path), release.KineCommit) {
+					t.Fatal("saved Kine builder was not upgraded")
+				}
+			}
+		}
+		if found != standalone {
+			t.Fatal("release reset changed the selected datastore mode")
+		}
+	}
+}

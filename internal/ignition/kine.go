@@ -1,20 +1,38 @@
 package ignition
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/coreos/ignition/v2/config/v3_3/types"
 )
 
-const kineCommit = "f67e18bb6028381cd135fe082a79609e21bd8b2d"
+const kineRepo = "k3s-io/kine"
+const kineRef = "master"
 const kineSocket = "unix:///run/infestation-kine/kine.sock"
 
-func standaloneKineProfile(doc *types.Config, endpoint, builder string, enroll bool) error {
-	script, err := guestBuildScript(kineCommit, builder, "https://github.com/paulgmiller/kine.git", "kine", "kine", ".")
+func ResolveKineCommit(ctx context.Context) (string, error) {
+	return resolveSourceCommit(ctx, kineRepo, kineRef, http.DefaultClient)
+}
+
+func kineBuildFile(commit, builder string) (types.File, error) {
+	if !sourceCommitPattern.MatchString(commit) {
+		return types.File{}, fmt.Errorf("Kine source must be a resolved 40-character commit")
+	}
+	script, err := guestBuildScript(commit, builder, "https://github.com/"+kineRepo+".git", "kine", "kine", ".")
+	if err != nil {
+		return types.File{}, err
+	}
+	return File("/opt/infestation/build-kine", []byte(script), 0755), nil
+}
+
+func standaloneKineProfile(doc *types.Config, endpoint, commit, builder string, enroll bool) error {
+	build, err := kineBuildFile(commit, builder)
 	if err != nil {
 		return err
 	}
-	doc.Storage.Files = append(doc.Storage.Files, File("/opt/infestation/build-kine", []byte(script), 0755))
+	doc.Storage.Files = append(doc.Storage.Files, build)
 	enrollment := ""
 	if enroll {
 		enrollment = "Requires=infestation-join.service\nAfter=infestation-join.service\n"
