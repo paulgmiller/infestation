@@ -240,22 +240,8 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 	}
 	doc.Systemd.Units = append(doc.Systemd.Units, k3sUnit)
 	if !n.Worker() && c.APITailnetHostname != "" {
-		unit := `[Unit]
-Description=Advertise this K3s server through the private API TailVIP
-Wants=tailscaled.service k3s.service
-After=tailscaled.service k3s.service
-StartLimitIntervalSec=0
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/bin/tailscale serve --service=svc:k8s-api --tcp=443 tcp://127.0.0.1:6443
-Restart=on-failure
-RestartSec=15s
-
-[Install]
-WantedBy=multi-user.target
-`
+		doc.Storage.Files = append(doc.Storage.Files, File(apiServicePath, apiServiceScript, 0700))
+		unit := apiServiceUnit
 		doc.Systemd.Units = append(doc.Systemd.Units, types.Unit{Name: "tailscale-api.service", Enabled: ptr(true), Contents: &unit})
 	}
 	if len(options) > 0 {

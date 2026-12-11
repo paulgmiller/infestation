@@ -55,3 +55,26 @@ func TestKubeconfigWritesPrivateVerifiedTLSConfigWithoutPrintingCredentials(t *t
 		t.Fatal("explicit refresh failed", err)
 	}
 }
+
+func TestGroupKubeconfigPrefersRenewedGuestPublication(t *testing.T) {
+	dir := t.TempDir()
+	c := clusterConfig(ClusterOptions{Options: Options{Name: "access"}, Size: 2, Domain: "example.ts.net"})
+	const config = `{"apiVersion":"v1","kind":"Config","clusters":[{"name":"default","cluster":{"certificate-authority-data":"ca"}}],"users":[{"name":"default","user":{"client-key-data":"OLD-TEST-KEY"}}]}`
+	if err := fsutil.WriteFile(filepath.Join(dir, "access-0", "access.json"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(_ context.Context, host string) ([]byte, error) {
+		if host == "access-1.example.ts.net" {
+			return []byte(strings.Replace(config, "OLD-TEST-KEY", "NEW-TEST-KEY", 1)), nil
+		}
+		return []byte("invalid config"), nil
+	}
+	raw, err := readGroupKubeconfig(t.Context(), dir, c, fetch)
+	if err != nil || !bytes.Contains(raw, []byte("NEW-TEST-KEY")) || bytes.Contains(raw, []byte("OLD-TEST-KEY")) {
+		t.Fatal("a valid refreshed publication after an invalid member must outrank the serial snapshot", err)
+	}
+	raw, err = readGroupKubeconfig(t.Context(), dir, c, func(context.Context, string) ([]byte, error) { return nil, os.ErrNotExist })
+	if err != nil || !bytes.Contains(raw, []byte("OLD-TEST-KEY")) {
+		t.Fatal("private serial snapshot fallback was lost", err)
+	}
+}

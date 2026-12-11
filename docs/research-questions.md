@@ -102,7 +102,8 @@ Which compatibility checks must precede each K3s/Flatcar/Cockroach transition?
 - **CockroachDB companion pod.** Run one per CockroachDB host. Reflect its
   local database readiness in the pod, expose only the database service's
   journal through pod logs, and account for host database capacity through
-  Kubernetes requests. Systemd enforces the actual CPU and memory limits.
+  Kubernetes requests. Require explicit per-node CPU and memory budgets for
+  both pod requests and the actual limits that systemd enforces on CockroachDB.
   Account for capacity once. Leave Kubernetes Node readiness alone. Operators
   inspect each pod directly.
 - **Replica placement and dead nodes.** Start with three voters. Verify that
@@ -134,13 +135,37 @@ Which compatibility checks must precede each K3s/Flatcar/Cockroach transition?
   source build for the guest helper. Measure cold boots on amd64 and arm64.
   Automatic self-formation and NetworkPolicy are deferred.
 
+- **Rolling upgrades.** A parallel batch may include several nodes in the same
+  locality. Cap each batch at one-third of all nodes and one-third of all
+  localities. Before any member goes offline, verify that every CockroachDB range
+  retains a voting majority after the whole batch goes offline. If only
+  single-node restart safety can be verified, proceed one node at a time.
+  Round the node cap down. Clusters below three nodes do not start upgrades.
+  Apply the locality cap to parallel batches. A cluster with at least three
+  nodes may proceed serially when the native restart-safety check passes,
+  including when the locality cap rounds to zero. Warn when falling back to
+  serial execution. On partial failure, finish recovery for nodes already
+  offline, then pause and report any node that failed to recover.
+- **Upgrade coordination and targets.** A Kubernetes operator holds the rollout
+  lease and coordinates upgrades. The existing node service reports local
+  health and recovery progress. An executor with access to the provider
+  performs owned VM mutations. Start with an executor on each QEMU compute host
+  that acts only on VMs it already owns. The operator selects `master`, stable releases
+  within a chosen major series, or no upgrades. In `master` mode, resolve HEAD
+  separately when each node starts, then pin that operation for retry. Do not
+  wait for a cluster-wide version-compatibility check. Disabling upgrades
+  prevents new shutdowns while nodes already taken offline finish recovery.
+  Persist the batch and per-node phases before shutdown. After lease loss,
+  finish recovery already underway and authorize no additional shutdowns
+  until the new holder reconciles the in-flight work.
+- **Public ingress.** Defer public application ingress. Cloudflare Tunnel is
+  a candidate for separate work, such as Roach Motel.
+
 ### Open questions
 
 - Choose exact per-node resource budgets and a sizing workload before tuning
   CPU and memory defaults.
-- Decide the rolling-upgrade rollout and recovery policy beyond the first
-  single-node QEMU reprovision.
-- Decide the public ingress availability and TLS model.
+- Define exact recovery evidence before advancing to the next rollout batch.
 - Choose the precise recovery bundle contents, recovery procedure, and
   initial publication workflow. Test recovery independently of the original
   workstation.

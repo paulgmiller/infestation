@@ -2,6 +2,7 @@ package ignition
 
 import (
 	"fmt"
+
 	"github.com/coreos/ignition/v2/config/v3_3/types"
 	"github.com/paulgmiller/infestation/internal/cluster"
 )
@@ -25,9 +26,12 @@ install -d -m 0700 /etc/infestation
 tmp=$(mktemp /etc/infestation/.kubeconfig-XXXXXX)
 trap 'rm -f "$tmp"' EXIT
 cp "$source" "$tmp"
-/usr/local/bin/k3s kubectl --kubeconfig "$tmp" config set-cluster default --server=%s --tls-server-name=kubernetes.default.svc.cluster.local >/dev/null
+if ! /usr/local/bin/k3s kubectl --kubeconfig "$tmp" config set-cluster default --server=%s --tls-server-name=kubernetes.default.svc.cluster.local >/dev/null 2>&1; then
+    echo "Cannot prepare private Kubernetes credentials for publication" >&2
+    exit 1
+fi
 chmod 0600 "$tmp"
-if ! cmp -s "$tmp" /etc/infestation/kubeconfig; then mv "$tmp" /etc/infestation/kubeconfig; fi
+mv -fT "$tmp" /etc/infestation/kubeconfig
 `, endpoint)
 	doc.Storage.Files = append(doc.Storage.Files, File("/opt/infestation/publish-kubeconfig", []byte(script), 0700))
 	unit := `[Unit]

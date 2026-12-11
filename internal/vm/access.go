@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/paulgmiller/infestation/internal/bootstrap"
 	"github.com/paulgmiller/infestation/internal/cluster"
@@ -14,34 +15,57 @@ import (
 	"github.com/paulgmiller/infestation/internal/nodebootstrap"
 )
 
-// groupKubeconfig prefers the private local channel, otherwise uses a member's
-// tailnet-only endpoint. Agent members forward retrieval to an API server.
+// groupKubeconfig reads the regularly refreshed guest publication first.
+// The private local serial channel is a fallback for an unreachable tailnet.
 func groupKubeconfig(ctx context.Context, dir string, c cluster.Config) ([]byte, error) {
-	for _, n := range c.Nodes {
-		raw, err := latestObject(filepath.Join(dir, n.Name, "access.json"))
-		var data []byte
-		if err == nil {
-			data, _ = json.Marshal(raw)
-		} else if c.DiscoverPeers {
-			data, err = nodebootstrap.FetchKubeconfig(ctx, c.NodeAddress(n))
-		} else {
-			continue
-		}
-		if err != nil {
-			continue
-		}
+	return readGroupKubeconfig(ctx, dir, c, nodebootstrap.FetchKubeconfig)
+}
+
+func readGroupKubeconfig(ctx context.Context, dir string, c cluster.Config, fetch func(context.Context, string) ([]byte, error)) ([]byte, error) {
+	format := func(n cluster.Node, data []byte) ([]byte, error) {
 		endpoint := "https://" + c.NodeAddress(n) + ":6443"
 		if c.APITailnetHostname != "" {
 			endpoint = "https://" + c.APITailnetHostname + ":443"
 		}
 		conf, err := bootstrap.PublicKubeconfig(data, endpoint)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		if c.APITailnetHostname != "" {
 			conf.Clusters[0].Cluster["tls-server-name"] = apiTLSName
 		}
 		return json.Marshal(conf)
+	}
+	if c.DiscoverPeers {
+		// Limit the fresh lookup so local recovery remains useful from a
+		// workstation without a working connection to the test or target tailnet.
+		lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for _, n := range c.Nodes {
+			if lookup.Err() != nil {
+				break
+			}
+			member, done := context.WithTimeout(lookup, time.Second)
+			data, err := fetch(member, c.NodeAddress(n))
+			done()
+			if err == nil {
+				if result, err := format(n, data); err == nil {
+					return result, nil
+				}
+			}
+		}
+	}
+	for _, n := range c.Nodes {
+		raw, err := latestObject(filepath.Join(dir, n.Name, "access.json"))
+		if err != nil {
+			continue
+		}
+		data, err := json.Marshal(raw)
+		if err == nil {
+			if result, err := format(n, data); err == nil {
+				return result, nil
+			}
+		}
 	}
 	return nil, fmt.Errorf("no member kubeconfig is ready; check node enrollment and workstation tailnet access")
 }

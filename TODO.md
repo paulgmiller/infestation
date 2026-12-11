@@ -309,9 +309,19 @@ provider boundary and current implementation.
   joiners during rollout. Existing-member upgrades update both local pins and the
   retained join bundle; the current command does not coordinate new enrollment.
   See the [upgrade design notes](docs/cockroach-memory-rollout.md).
-  Cap rolling batches by a configurable percentage, choose specific nodes that
-  preserve per-range voting quorum, Kubernetes disruption budgets and API
-  availability, and verify recovery before each next batch.
+  Coordinate rollout through a leased Kubernetes operator. Persist in-flight
+  batches before shutdown and reconcile them after lease takeover. Support
+  per-node latest `master`, latest stable releases within a selected major
+  series, and disabled upgrades. Disabling upgrades lets offline nodes finish
+  recovery and stops new work. Use a provider-side executor for compute changes.
+  Round the one-third node cap down and refuse upgrades below three nodes.
+  Cap parallel batches at one-third of all localities. Warn when the locality
+  cap or available safety evidence limits the rollout to serial execution.
+  Verify per-range voting quorum for the whole batch before taking any member
+  offline. Fall back to serial execution when only single-node restart safety
+  can be verified. Respect Kubernetes disruption budgets, maintain API
+  availability, and verify recovery before starting the next batch. On partial
+  failure, finish recovery for offline nodes, then pause and report blockers.
 - [ ] Investigate Kine/Cockroach maintenance-status incompatibilities, including
   the rejected `pg_total_relation_size()` query, and watch timeout logs under
   sustained WAN latency. Verify metrics API discovery after startup converges.

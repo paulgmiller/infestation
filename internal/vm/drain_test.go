@@ -3,6 +3,7 @@ package vm
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"reflect"
@@ -20,62 +21,138 @@ func (r drainTestRunner) Run(ctx context.Context, name string, args ...string) e
 	return r(ctx, name, args...)
 }
 
-func TestStopBatchParallelDrainsAndPartialPowerOff(t *testing.T) {
-	for _, override := range []bool{false, true} {
-		t.Run(fmt.Sprintf("allow-outage=%t", override), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func TestOutageStopKeepsParallelDrainsAndPowersOffAfterDrainFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var entered, completed atomic.Int32
+	bothEntered := make(chan struct{})
+	runner := drainTestRunner(func(ctx context.Context, name string, args ...string) executil.Result {
+		want := []string{"ssh", args[1], "sudo", "-n", "/usr/bin/docker", "exec", "--user", "0",
+			"cockroachdb", "/bin/sh", "-ec", "'" + strings.ReplaceAll(drainNodeScript, "'", "'\\''") + "'"}
+		if name != "tailscale" || !reflect.DeepEqual(args, want) {
+			t.Errorf("unexpected drain command: %s %v", name, args)
+		}
+		if entered.Add(1) == 2 {
+			close(bothEntered)
+		}
+		select {
+		case <-bothEntered:
+		case <-ctx.Done():
+			t.Error("drains did not overlap")
+			return executil.Result{Code: 1}
+		}
+		completed.Add(1)
+		if args[1] == "core@bad.example.ts.net" {
+			return executil.Result{Code: 1, Stderr: "private output"}
+		}
+		return executil.Result{Stdout: "drain ok\n"}
+	})
+	powered := make([]bool, 3)
+	var targets []stopTarget
+	for i, name := range []string{"good", "bad", "off"} {
+		targets = append(targets, stopTarget{
+			name: name, databaseHost: name + ".example.ts.net",
+			prepare: func(context.Context) (bool, error) { return name == "off", nil },
+			power: func(context.Context) error {
+				if completed.Load() != 2 {
+					t.Error("power-off started before both drains completed")
+				}
+				powered[i] = true
+				return nil
+			},
+		})
+	}
+	var out bytes.Buffer
+	err := runStopBatch(ctx, targets, true, &out, runner)
+	if !reflect.DeepEqual(powered, []bool{true, true, false}) || err != nil {
+		t.Fatalf("powered = %v, err = %v", powered, err)
+	}
+	if !strings.Contains(out.String(), "off already stopped") || !strings.Contains(out.String(), "good stopped") {
+		t.Fatalf("missing results: %s", &out)
+	}
+	if !strings.Contains(out.String(), "database drain unconfirmed") {
+		t.Fatalf("missing overridden drain result: %s", &out)
+	}
+	if strings.Contains(fmt.Sprint(err, &out), "private output") {
+		t.Fatal("exposed raw drain output")
+	}
+}
+
+func TestRoutineStopRefusesMultipleDatabaseNodesBeforeDrain(t *testing.T) {
+	target := stopTarget{
+		name: "node", databaseHost: "node.example.ts.net",
+		prepare: func(context.Context) (bool, error) { return false, nil },
+		power: func(context.Context) error {
+			t.Error("unsafe batch reached provider power-off")
+			return nil
+		},
+	}
+	runner := drainTestRunner(func(context.Context, string, ...string) executil.Result {
+		t.Error("unsafe batch reached guest commands")
+		return executil.Result{}
+	})
+	if err := runStopBatch(t.Context(), []stopTarget{target, target}, false, io.Discard, runner); err == nil ||
+		!strings.Contains(err.Error(), "--allow-outage") {
+		t.Fatalf("expected explicit refusal: %v", err)
+	}
+}
+
+func TestRoutineStopRequiresVerifiedNativeRestartSafety(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		code       int
+		wantPower  bool
+		cancel     bool
+	}{
+		{name: "safe", body: `{"node_id":1,"is_restart_safe":true}` + "\n200", wantPower: true},
+		{name: "unsafe", body: `{"node_id":1,"underreplicated_range_count":2}` + "\n503", code: 22},
+		{name: "wrong node", body: `{"node_id":2,"is_restart_safe":true}` + "\n200"},
+		{name: "non-OK", body: `{"node_id":1,"is_restart_safe":true}` + "\n302"},
+		{name: "malformed", body: "private payload\n200"},
+		{name: "command disconnected", body: `{"node_id":1,"is_restart_safe":true}` + "\n200", code: 255},
+		{name: "canceled safety check", body: `{"node_id":1,"is_restart_safe":true}` + "\n200", cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			var entered, completed atomic.Int32
-			bothEntered := make(chan struct{})
-			runner := drainTestRunner(func(ctx context.Context, name string, args ...string) executil.Result {
-				want := []string{"ssh", args[1], "sudo", "-n", "/usr/bin/docker", "exec", "--user", "0",
-					"cockroachdb", "/bin/sh", "-ec", "'" + strings.ReplaceAll(drainNodeScript, "'", "'\\''") + "'"}
-				if name != "tailscale" || !reflect.DeepEqual(args, want) {
-					t.Errorf("unexpected drain command: %s %v", name, args)
+			var calls []string
+			runner := drainTestRunner(func(_ context.Context, _ string, args ...string) executil.Result {
+				switch args[4] {
+				case "/opt/infestation/infestation-node":
+					calls = append(calls, "identify")
+					raw, _ := json.Marshal(retirementTestIdentity(0))
+					return executil.Result{Stdout: string(raw)}
+				case "/usr/bin/docker":
+					calls = append(calls, "drain")
+					return executil.Result{Stdout: "drain ok\n"}
+				case "/usr/bin/curl":
+					calls = append(calls, "safety")
+					if !strings.HasSuffix(args[len(args)-1], "/api/v2/health/restart_safety/") {
+						t.Fatalf("unexpected safety URL %q", args[len(args)-1])
+					}
+					if tc.cancel {
+						cancel()
+					}
+					return executil.Result{Code: tc.code, Stdout: tc.body, Stderr: "private diagnostic"}
 				}
-				if entered.Add(1) == 2 {
-					close(bothEntered)
-				}
-				select {
-				case <-bothEntered:
-				case <-ctx.Done():
-					t.Error("drains did not overlap")
-					return executil.Result{Code: 1}
-				}
-				completed.Add(1)
-				if args[1] == "core@bad.example.ts.net" {
-					return executil.Result{Code: 1, Stderr: "private output"}
-				}
-				return executil.Result{Stdout: "drain ok\n"}
+				t.Fatalf("unexpected remote command: %v", args)
+				return executil.Result{}
 			})
-			powered := make([]bool, 3)
-			var targets []stopTarget
-			for i, name := range []string{"good", "bad", "off"} {
-				targets = append(targets, stopTarget{
-					name: name, databaseHost: name + ".example.ts.net",
-					prepare: func(context.Context) (bool, error) { return name == "off", nil },
-					power: func(context.Context) error {
-						if completed.Load() != 2 {
-							t.Error("power-off started before both drains completed")
-						}
-						powered[i] = true
-						return nil
-					},
-				})
+			target := stopTarget{
+				name: "pool-0", databaseHost: "pool-0.example.ts.net",
+				prepare: func(context.Context) (bool, error) { return false, nil },
+				power: func(context.Context) error {
+					calls = append(calls, "power")
+					return nil
+				},
 			}
-			var out bytes.Buffer
-			err := runStopBatch(ctx, targets, override, &out, runner)
-			if !reflect.DeepEqual(powered, []bool{true, override, false}) || (err == nil) != override {
-				t.Fatalf("powered = %v, err = %v", powered, err)
+			err := runStopBatch(ctx, []stopTarget{target}, false, io.Discard, runner)
+			want := []string{"identify", "drain", "safety"}
+			if tc.wantPower {
+				want = append(want, "power")
 			}
-			if !strings.Contains(out.String(), "off already stopped") || !strings.Contains(out.String(), "good stopped") {
-				t.Fatalf("missing results: %s", &out)
-			}
-			if override && !strings.Contains(out.String(), "database drain unconfirmed") {
-				t.Fatalf("missing overridden drain result: %s", &out)
-			}
-			if strings.Contains(fmt.Sprint(err, &out), "private output") {
-				t.Fatal("exposed raw drain output")
+			if !reflect.DeepEqual(calls, want) || (err == nil) != tc.wantPower || strings.Contains(fmt.Sprint(err), "private") {
+				t.Fatalf("calls = %v, error = %v", calls, err)
 			}
 		})
 	}
@@ -145,10 +222,17 @@ func TestAzureStopUsesOwnedInstancesAndSkipsDeallocated(t *testing.T) {
 	}
 	var drains atomic.Int32
 	runner := drainTestRunner(func(_ context.Context, _ string, args ...string) executil.Result {
-		drains.Add(1)
 		if !strings.HasPrefix(args[1], "core@pool-1.") {
 			t.Errorf("wrong drain target: %v", args)
 		}
+		switch args[4] {
+		case "/opt/infestation/infestation-node":
+			raw, _ := json.Marshal(retirementTestIdentity(1))
+			return executil.Result{Stdout: string(raw)}
+		case "/usr/bin/curl":
+			return executil.Result{Stdout: `{"node_id":2,"is_restart_safe":true}` + "\n200"}
+		}
+		drains.Add(1)
 		return executil.Result{Stdout: "drain ok\n"}
 	})
 	if err := stopAzureGroup(context.Background(), o, set, io.Discard, client, runner); err != nil {

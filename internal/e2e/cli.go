@@ -21,7 +21,7 @@ type Options struct {
 	Accel, BaseImage, HelperSourceRef        string
 	AzureSubscription, AzureRegion, AzureSKU string
 	Timeout                                  time.Duration
-	Preserve, Azure                          bool
+	Preserve, Azure, ConsoleProbes           bool
 }
 
 func (o Options) validate() error {
@@ -48,6 +48,9 @@ func (o Options) validate() error {
 	}
 	if o.Azure && strings.TrimSpace(o.AzureSubscription) == "" && strings.TrimSpace(os.Getenv("AZURE_SUBSCRIPTION_ID")) == "" {
 		return fmt.Errorf("--azure requires --azure-subscription or AZURE_SUBSCRIPTION_ID")
+	}
+	if o.ConsoleProbes && (o.Azure || o.SSH != "") {
+		return fmt.Errorf("--console-probes currently requires all three nodes on local QEMU")
 	}
 	key := os.Getenv("TAILSCALE_AUTH_KEY")
 	if o.AuthKeyFile != "" {
@@ -99,6 +102,7 @@ func newCommand(run func(context.Context, Options, io.Writer) error) *cobra.Comm
 	f.StringVar(&o.HelperSourceRef, "helper-source-ref", ignition.DefaultHelperSourceRef, "published guest helper source branch, tag or commit")
 	f.DurationVar(&o.Timeout, "timeout", 75*time.Minute, "lifecycle deadline; cleanup has an additional eight-minute deadline")
 	f.BoolVar(&o.Preserve, "preserve", false, "retain test VMs, disks and run-local images after shutdown, including on failure")
+	f.BoolVar(&o.ConsoleProbes, "console-probes", false, "run guest-only peer SQL and Kubernetes checks through local QEMU consoles instead of the restart scenario")
 	_ = cmd.MarkFlagRequired("tailnet-domain")
 	root.AddCommand(cmd)
 	return root

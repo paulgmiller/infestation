@@ -62,6 +62,8 @@ type PreparedGroup struct {
 	SSHTarget, SSHStateDir                string
 	Egress                                string
 	Autostart                             bool
+	ConsoleProbeID                        string
+	ConsoleProbeDomain                    string
 }
 
 type PreparedNode struct {
@@ -99,6 +101,9 @@ func (azureCompute) Capabilities() ComputeCapabilities {
 func preparedComputeGroup(o ClusterOptions, dir, base string, nodes []cluster.Node) PreparedGroup {
 	p, _ := ProviderFor(o.Provider) // CreateCluster has already resolved it.
 	r := PreparedGroup{Name: o.Name, StateDir: dir, ImageVersion: FlatcarVersion, Architecture: "x86-64", ImagePath: base, MemoryMiB: o.MemoryMiB, Accelerator: o.Accel, MachineType: o.AzureVMSize, Region: o.AzureLocation, Subscription: o.AzureSubscription, Egress: p.Capabilities().Egress, SSHTarget: o.SSHTarget, SSHStateDir: o.SSHStateDir, Autostart: o.Autostart}
+	if o.ConsoleProbeID != "" {
+		r.ConsoleProbeID, r.ConsoleProbeDomain = o.ConsoleProbeID, o.Domain
+	}
 	for _, n := range nodes {
 		r.Nodes = append(r.Nodes, PreparedNode{Name: n.Name, IgnitionPath: filepath.Join(dir, "output", n.Name+".ign"), directEndpoint: o.directEndpoints[n.Name]})
 	}
@@ -197,6 +202,12 @@ func (p qemuCompute) Create(ctx context.Context, r PreparedGroup, out io.Writer)
 		raw, err = addClusterChannels(raw)
 		if err != nil {
 			return fmt.Errorf("cannot prepare diagnostic channels for %s; inspect the private Ignition profile", n.Name)
+		}
+		if r.ConsoleProbeID != "" {
+			raw, err = addConsoleProbes(raw, r, n.Name)
+			if err != nil {
+				return err
+			}
 		}
 		if err := Create(ctx, Options{Name: n.Name, StateDir: r.StateDir, BaseImage: r.ImagePath, Accel: r.Accelerator, Network: "slirp", MemoryMiB: r.MemoryMiB, Autostart: r.Autostart, profile: raw, directEndpoint: n.directEndpoint}, out); err != nil {
 			return err

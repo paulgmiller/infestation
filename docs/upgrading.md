@@ -7,6 +7,11 @@ owned QEMU database server. It requires an explicit instance index:
 infestation vm upgrade --name beeback --instance 0
 ```
 
+Add `--plan` to inspect the saved configuration for that instance and see the
+version transition and reset it would use. The plan uses workstation state for
+SSH-backed groups. Execution still performs live identity, storage, drain and
+recovery checks.
+
 Use the same name and state directory as create. SSH-backed groups automatically
 run on their recorded compute host, which needs the same CLI binary. Run the
 command separately for each instance. Finish the 1.36 rollout across all servers

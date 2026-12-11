@@ -232,13 +232,26 @@ func TestAPITailVIPOnlyOnServers(t *testing.T) {
 					}
 					found = true
 					if unit.Enabled == nil || !*unit.Enabled || unit.Contents == nil ||
-						!strings.Contains(*unit.Contents, "--service=svc:k8s-api --tcp=443 tcp://127.0.0.1:6443") ||
+						!strings.Contains(*unit.Contents, "ExecStart="+apiServicePath+" monitor") ||
+						!strings.Contains(*unit.Contents, "ExecStopPost="+apiServicePath+" withdraw") ||
 						strings.Contains(*unit.Contents, "tailscale down") || strings.Contains(*unit.Contents, "PartOf=") {
 						t.Fatalf("incorrect host-level API forwarder on %s", n.Name)
 					}
 				}
 				if found != want {
 					t.Fatalf("%s: API forwarder present=%v, want %v", n.Name, found, want)
+				}
+				scriptPresent := false
+				for _, file := range doc.Storage.Files {
+					if file.Path == apiServicePath {
+						scriptPresent = true
+						if file.Mode == nil || *file.Mode != 0700 {
+							t.Fatalf("%s: API reconciler must be private and executable", n.Name)
+						}
+					}
+				}
+				if scriptPresent != want {
+					t.Fatalf("%s: API reconciler script present=%v, want %v", n.Name, scriptPresent, want)
 				}
 				for _, file := range doc.Storage.Files {
 					if file.Path != "/etc/rancher/k3s/config.yaml" {

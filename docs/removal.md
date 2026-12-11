@@ -110,7 +110,12 @@ access to its guests. Azure runs it from the workstation.
    Skip VMs already stopped. QEMU holds its per-VM lifecycle lock through both
    phases and records intentional stop for host autostart. Azure compares the
    live VMSS instance IDs with the full saved inventory.
-2. Drain CockroachDB on running database hosts, up to four guests in parallel.
+2. Routine stops accept at most one running database node. Use `--instance`
+   to select a single QEMU node. A multi-node Azure group can use routine stop
+   once only one database instance is running. The CLI verifies the selected
+   guest's CockroachDB identity with `retire --identify` before draining it.
+   An older or unreachable helper leaves compute running.
+3. Drain CockroachDB on the selected database host.
    Use Tailscale SSH as `core` with noninteractive sudo to invoke the local
    container's `cockroach node drain --self` with its existing node certificate
    and a 90-second drain wait. The SSH call has a two-minute deadline.
@@ -120,17 +125,21 @@ access to its guests. Azure runs it from the workstation.
    identity; no SQL root key is supplied and TLS verification stays enabled.
    The database process stays up during drain. SQL traffic, range leases, and
    leadership move away while replicas remain able to vote.
-3. After the drain attempts finish, power off eligible VMs, up to four in
-   parallel. QEMU requests guest shutdown and waits for verified process exit.
+4. Immediately before powering off the database host, verify the
+   [native restart-safety result](#restart-safety-check). QEMU requests guest
+   shutdown and waits for verified process exit.
    Azure waits for deallocation of each selected instance. Each VM gets its
    own outcome. A failed drain leaves that VM powered on, potentially partly
    drained. A failed power operation can leave a drained VM running. Retry
-   the stop or, to restore SQL service on a still-running VM, restart its
-   CockroachDB service. Already-stopped VMs are skipped on retry.
+   the stop. If the identity check on retry cannot reach the drained SQL
+   listener, restore SQL service on the still-running VM by restarting its
+   CockroachDB service before retrying. Already-stopped VMs are skipped.
 
-`--allow-outage` still attempts the drain and permits power-off after a failed
-or unconfirmed drain. Ownership and provider checks still apply. The host-wide
-QEMU `--all` operation requires this flag.
+`--allow-outage` accepts multiple database hosts and skips restart-safety
+checks. It attempts database drains before power-off, with each phase limited
+to four concurrent guests. A failed or unconfirmed drain permits power-off.
+Ownership and provider checks still apply. The host-wide QEMU `--all`
+operation requires this flag.
 
 Drain completion confirms the handoff. Taking a batch offline can still lose
 quorum, including when independent owners stop different voters concurrently.
@@ -144,17 +153,17 @@ ceiling per batch. Batch selection must preserve quorum for each range,
 Kubernetes disruption budgets, and API availability, and wait for recovery
 before advancing. The default percentage is open.
 
-Local tests use fake SSH and provider operations to check parallel phases,
-per-target failures, the outage override, and Azure ownership and retry
-behavior. Live guest drain and power-off verification remains outstanding.
+Local tests use fake SSH and provider operations to check single-node request
+ordering, unsafe, malformed, unavailable and canceled responses, identity
+mismatches, batch refusal, the parallel outage path, and Azure ownership.
+Live guest drain, restart-safety and power-off verification remain outstanding.
 
-### Planned restart-safety check
+### Restart-safety check
 
-Routine maintenance will target one CockroachDB node at a time. Resolve the
-owned VM to its CockroachDB cluster and node identity, drain it, and ask
-CockroachDB for its native restart-safety result immediately before powering
-off. Refuse an unsafe, unavailable, or unverified result. Keep the existing
-explicit outage path for intentional shutdowns that can interrupt service.
+The CLI queries the drained guest's loopback CockroachDB HTTPS listener using
+that guest's installed CA. It requires HTTP 200, the previously identified
+CockroachDB node ID and an affirmative native result. It leaves the VM
+running if the check is unsafe or cannot be verified.
 
 The result is point-in-time and applies to one node. Operators must coordinate
 concurrent maintenance. A completed drain moves work away from the node

@@ -16,6 +16,7 @@ import (
 
 	"github.com/paulgmiller/infestation/internal/azureconfig"
 	"github.com/paulgmiller/infestation/internal/cluster"
+	"github.com/paulgmiller/infestation/internal/consoleprobe"
 	"github.com/paulgmiller/infestation/internal/executil"
 	"github.com/paulgmiller/infestation/internal/fsutil"
 	"github.com/paulgmiller/infestation/internal/ignition"
@@ -34,6 +35,7 @@ type ClusterOptions struct {
 	SSHTarget, SSHStateDir                        string
 	Host, Site                                    string
 	DirectLANIP, DirectUDPPorts                   string
+	ConsoleProbeID                                string // scoped local E2E run identifier
 	directEndpoints                               map[string]netip.AddrPort
 	Size                                          int
 	Agent                                         bool
@@ -70,6 +72,9 @@ func CreateCluster(ctx context.Context, o ClusterOptions, out io.Writer) error {
 	}
 	if o.Provider == "" {
 		o.Provider = "qemu"
+	}
+	if o.ConsoleProbeID != "" && (!consoleprobe.ValidRunID(o.ConsoleProbeID) || !cluster.ValidTailnetDomain(o.Domain) || o.Provider != "qemu" || o.SSHTarget != "" || o.Agent || !o.Init || o.Size != 3 || o.Wait > 0 || o.Autostart) {
+		return fmt.Errorf("console probes require a fresh local three-server test group with autostart and workstation wait disabled")
 	}
 	provider, err := ProviderFor(o.Provider)
 	if err != nil {

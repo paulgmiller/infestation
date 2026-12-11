@@ -22,6 +22,34 @@ Current work is tracked in [TODO.md](../TODO.md); the system goals are in
 - Keep traffic cutover operator-controlled. Recovery targets must distinguish a
   healthy restored cluster from external DNS/routing changes.
 
+## Operator backup and restore inputs
+
+Keep a recovery record outside the cluster with the backup identifier and
+timestamp, the CockroachDB and K3s versions, the expected cluster identity,
+and the application recovery points. Operators own backup storage, schedules,
+access and restore execution.
+
+| Input | Preserve together |
+| --- | --- |
+| CockroachDB SQL data | Full backup and every incremental backup through the desired recovery point, including the Kine database and application databases. Record backup scope. For database-scoped backups, separately preserve the roles, grants and settings needed by the restored databases. Keep storage access and backup decryption material recoverable during an outage. |
+| K3s datastore access and trust | The server token matching the restored Kine data, Kine client identity/key and CockroachDB CA, the API endpoint and K3s settings. K3s uses the server token to protect confidential data in the datastore. |
+| Application data outside CockroachDB | Volume snapshots or application backups, their encryption and storage access, and the mapping from restored data to PVCs and services. Record how application writes were coordinated across SQL and volume backups. |
+| Recovery environment | Private copies of cluster settings, software pins, provider ownership and state-disk identities, and separately authorized database/Tailscale administrative access. Retain the trust and signing material needed to operate or replace nodes. Keep these records accessible when the original workstation and cluster are unavailable. |
+
+CockroachDB backup manifests identify the covered data and restore points.
+Inspect the selected backup with `SHOW BACKUP` and confirm that the restore
+environment can read and decrypt the full chain. Record the exact point and
+target before restoring. [CockroachDB v26.2 RESTORE](https://docs.cockroachlabs.com/docs/v26.2/restore)
+[K3s backup and restore](https://docs.k3s.io/datastore/backup-restore)
+
+Rehearse the restore in an isolated environment with production workloads and
+traffic held back. Verify the expected application and Kine data before
+starting K3s with the matching token. Check API readiness, read restored
+Kubernetes objects and Secrets, attach the recovered volumes, then run
+application read/write checks. Measure achievable data loss and restore time
+before cutover. Record the pins, backup identifiers, results and any missing
+data. A rehearsal from an operator-supplied backup remains outstanding.
+
 ## Maintenance and resource ownership
 
 CockroachDB remains a host service outside Kubernetes. Preserve its direct/local
@@ -49,6 +77,12 @@ Use tailnet SSH for operator access, normally `core` with sudo, and the shared
 private API Service with Kubernetes TLS validation. Publish kubeconfig locally
 and refresh it after renewal. Preserve private diagnostics without logging keys,
 auth URLs, profiles or kubeconfig contents.
+
+CockroachDB peer connections retain TLS over Tailscale. CockroachDB v26.2
+requires TLS 1.3 certificates to authenticate database peers. The preview
+`--accept-sql-without-tls` option applies to SQL client connections only and
+does not change peer authentication.
+[CockroachDB v26.2 authentication](https://docs.cockroachlabs.com/docs/v26.2/authentication#using-digital-certificates-with-cockroachdb)
 
 Alerting integration remains deferred. Retain enough health, routing, latency,
 resource and lifecycle evidence to support diagnosis. Database license activation

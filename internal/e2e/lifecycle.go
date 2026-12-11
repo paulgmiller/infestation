@@ -3,6 +3,8 @@ package e2e
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,9 +70,16 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 	}
 	out = &lockedWriter{Writer: out}
 	logger := progressLogger(out)
-	for _, tool := range []string{"kubectl", "tailscale"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			return fmt.Errorf("%s is required", tool)
+	var probeID string
+	if o.ConsoleProbes {
+		var nonce [16]byte
+		rand.Read(nonce[:])
+		probeID = hex.EncodeToString(nonce[:])
+	} else {
+		for _, tool := range []string{"kubectl", "tailscale"} {
+			if _, err := exec.LookPath(tool); err != nil {
+				return fmt.Errorf("%s is required", tool)
+			}
 		}
 	}
 	state := o.StateDir
@@ -148,7 +157,9 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 			return errors.Join(failures...)
 		})
 		result = errors.Join(result, err)
-		if result == nil {
+		if result == nil && o.ConsoleProbes {
+			fmt.Fprintln(out, "PASS: console peer probes and final shutdown")
+		} else if result == nil {
 			fmt.Fprintln(out, "PASS: VM lifecycle and final shutdown")
 		} else {
 			fmt.Fprintln(out, "FAIL: VM lifecycle or final shutdown; private state retained at", state)
@@ -158,7 +169,11 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 		finish := startStage(ctx, logger, "create_group", slog.String("group", plan.name),
 			slog.String("provider", plan.provider), slog.Int("size", plan.size), slog.Bool("remote", plan.ssh || plan.provider == "azure"))
 		defer func() { finish(err) }()
-		if err := command(plan.createArgs(o, state)...); err != nil {
+		args := plan.createArgs(o, state)
+		if o.ConsoleProbes {
+			args = append(args, "--e2e-console-probe-id", probeID, "--autostart=false")
+		}
+		if err := command(args...); err != nil {
 			return fmt.Errorf("create %s: %w; state retained", plan.name, err)
 		}
 		return nil
@@ -174,6 +189,11 @@ func runLifecycle(ctx context.Context, o Options, out io.Writer, invoke commandR
 		return errors.Join(failures...)
 	}); err != nil {
 		return err
+	}
+	if o.ConsoleProbes {
+		return timedStage(ctx, logger, "console_peer_probes", func() error {
+			return waitConsoleProbes(ctx, state, seed, probeID, out)
+		})
 	}
 	if err := timedStage(ctx, logger, "wait_initial_cluster", func() error {
 		return command("vm", "wait", "--name", seed, "--state-dir", state, "--wait", "25m")
