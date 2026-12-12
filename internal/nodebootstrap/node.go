@@ -20,6 +20,7 @@ import (
 )
 
 type Config struct {
+	KineMux      bool           `json:"kineMux,omitempty"`
 	ScaleSet     *ScaleSet      `json:"scaleSet,omitempty"`
 	Cluster      cluster.Config `json:"cluster"`
 	Node         string         `json:"node"`
@@ -165,7 +166,11 @@ func (w Worker) Database(ctx context.Context) (string, error) {
 	if err := w.Store.Put(ctx, "bootstrap-state.json", data); err != nil {
 		return "", err
 	}
-	r := w.sql(ctx, w.Config.Cluster.NodeAddress(initializer), bootstrap.BootstrapSQL)
+	query := bootstrap.BootstrapSQL
+	if w.Config.KineMux {
+		query += "\nALTER ROLE kine CREATEDB;"
+	}
+	r := w.sql(ctx, w.Config.Cluster.NodeAddress(initializer), query)
 	if r.Code != 0 {
 		return "", fmt.Errorf("database SQL bootstrap is not ready")
 	}

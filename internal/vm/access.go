@@ -80,7 +80,7 @@ func Kubeconfig(ctx context.Context, o Options, destination string, force bool, 
 		destination = filepath.Join(dir, "kubeconfig")
 	}
 	if _, err := os.Lstat(destination); err == nil && !force {
-		return fmt.Errorf("destination already exists; use --force to replace it")
+		return fmt.Errorf("kubeconfig %q already exists. Use --force to replace it", destination)
 	} else if err != nil && !os.IsNotExist(err) {
 		return err
 	}

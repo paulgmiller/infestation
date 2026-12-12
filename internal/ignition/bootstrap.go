@@ -28,7 +28,25 @@ type Bootstrap struct {
 	Credential                []byte
 }
 
-func bootstrapProfile(doc *types.Config, c cluster.Config, n cluster.Node, b Bootstrap) error {
+func (b Bootstrap) nodeConfig(c cluster.Config, n cluster.Node) nodebootstrap.Config {
+	endpoint := b.APIEndpoint
+	if c.Tailscale != nil {
+		endpoint = "https://" + net.JoinHostPort(c.NodeAddress(n), "6443")
+	}
+	if c.DiscoverPeers {
+		c.Nodes = []cluster.Node{n}
+	}
+	return nodebootstrap.Config{
+		ScaleSet:     b.ScaleSet,
+		Cluster:      c,
+		Node:         n.Name,
+		DeploymentID: b.DeploymentID,
+		APIEndpoint:  endpoint,
+		KineMux:      !n.Worker() && b.KineCommit != "",
+	}
+}
+
+func bootstrapProfile(doc *types.Config, c cluster.Config, n cluster.Node, b Bootstrap, cfg nodebootstrap.Config) error {
 	_, err := c.Initializer()
 	if err != nil && !c.DiscoverPeers {
 		return err
@@ -50,15 +68,7 @@ func bootstrapProfile(doc *types.Config, c cluster.Config, n cluster.Node, b Boo
 		add(nodebootstrap.BootstrapCredentialDir+"/client.root.crt", string(credential.Certificate), 0600)
 		add(nodebootstrap.BootstrapCredentialDir+"/client.root.key", string(credential.Key), 0600)
 	}
-	endpoint := b.APIEndpoint
-	if c.Tailscale != nil {
-		endpoint = "https://" + net.JoinHostPort(c.NodeAddress(n), "6443")
-	}
-	nodeConfig := c
-	if c.DiscoverPeers {
-		nodeConfig.Nodes = []cluster.Node{n}
-	}
-	config, err := json.Marshal(nodebootstrap.Config{ScaleSet: b.ScaleSet, Cluster: nodeConfig, Node: n.Name, DeploymentID: b.DeploymentID, APIEndpoint: endpoint})
+	config, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}

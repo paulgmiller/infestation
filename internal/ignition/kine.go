@@ -8,8 +8,8 @@ import (
 	"github.com/coreos/ignition/v2/config/v3_3/types"
 )
 
-const kineRepo = "k3s-io/kine"
-const kineRef = "master"
+const kineRepo = "paulgmiller/kine"
+const kineRef = "a2c72ac68324cbf7c8577f24928428076133f479"
 const kineSocket = "unix:///run/infestation-kine/kine.sock"
 
 func ResolveKineCommit(ctx context.Context) (string, error) {

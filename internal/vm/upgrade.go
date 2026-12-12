@@ -123,7 +123,7 @@ func upgradeDirName(kineCommit string) string {
 }
 
 // The caller holds the VM lifecycle lock. Resume the recorded Kine commit
-// before consulting master, which may have moved since the initial drain.
+// before selecting the Kine revision for a new upgrade.
 func upgradeTarget(ctx context.Context, vmDir string, profile []byte) (string, error) {
 	records, err := filepath.Glob(filepath.Join(vmDir, "upgrade-*", "progress.json"))
 	if err != nil {

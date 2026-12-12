@@ -55,9 +55,8 @@ The group inventory pins advance after every instance profile has converged.
 Progress and recovery files live privately inside the selected VM directory at
 `upgrade-v1.37.1-k3s1/` for embedded Kine or
 `upgrade-v1.37.1-k3s1-kine-<commit>/` for standalone Kine. Standalone
-upgrades resolve upstream `k3s-io/kine`'s `master` at the start of each
-instance upgrade and print the chosen commit. The guest builds that commit
-after reset. A resumed upgrade uses its saved commit even if `master` moves. Before
+upgrades target [`paulgmiller/kine` at `a2c72ac`](https://github.com/paulgmiller/kine/commit/a2c72ac68324cbf7c8577f24928428076133f479).
+The guest builds the pinned commit after reset. A resumed upgrade uses its saved commit. Before
 uncordoning, the command checks the build identity, file checksum and running
 Kine executable. Rerun the same command after correcting a failure. The VM
 may already have the target Flatcar update staged by update-engine; the command

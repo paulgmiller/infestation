@@ -61,6 +61,7 @@ type dbRunner struct {
 	failSQL               bool
 	failLabels            bool
 	setupCalls            int
+	setupQuery            string
 }
 
 func (r *dbRunner) Run(_ context.Context, name string, args ...string) executil.Result {
@@ -101,8 +102,9 @@ func (r *dbRunner) Run(_ context.Context, name string, args ...string) executil.
 		}
 		return executil.Result{Stdout: "cluster_id\n" + identity + "\n"}
 	}
-	if args[len(args)-1] == bootstrap.BootstrapSQL {
+	if query := args[len(args)-1]; strings.HasPrefix(query, bootstrap.BootstrapSQL) {
 		r.setupCalls++
+		r.setupQuery = query
 		if !strings.Contains(joined, "postgresql://root@") || !strings.Contains(bootstrap.BootstrapSQL, "SET CLUSTER SETTING enterprise.license = 'crl-0-") {
 			r.t.Fatal("initial SQL setup must install the test license with temporary root access")
 		}
@@ -196,6 +198,19 @@ func TestSQLSetupRetriesThenRemovesTemporaryCredentials(t *testing.T) {
 	}
 	if r.setupCalls != 2 {
 		t.Fatal("completed bootstrap must not reinstall the test license on restart")
+	}
+}
+
+func TestKineCreateDBGrantFollowsMuxMode(t *testing.T) {
+	for _, mux := range []bool{false, true} {
+		w, r, _ := worker(t)
+		w.Config.KineMux = mux
+		if _, err := w.Database(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if r.setupCalls != 1 || strings.Contains(r.setupQuery, "ALTER ROLE kine CREATEDB;") != mux {
+			t.Errorf("unexpected Kine database creation grant in mux mode %t", mux)
+		}
 	}
 }
 

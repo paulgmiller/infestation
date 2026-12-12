@@ -60,13 +60,11 @@ func Reenroll(ctx context.Context, o Options, out io.Writer) error {
 }
 
 func reenrollGuest(ctx context.Context, dir, name, expected, key string, ssh bool) (err error) {
-	lockPath := filepath.Join(dir, "start.lock")
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	lock, err := lockMachine(dir)
 	if err != nil {
 		return fmt.Errorf("acquire VM lifecycle lock: %w", err)
 	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer lock.Close()
 	present, err := processPresent(dir)
 	if err != nil {
 		return err

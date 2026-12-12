@@ -1,10 +1,12 @@
 package ignition
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/paulgmiller/infestation/internal/cluster"
+	"github.com/paulgmiller/infestation/internal/nodebootstrap"
 	"github.com/paulgmiller/infestation/internal/testutil"
 )
 
@@ -36,6 +38,13 @@ func TestStandaloneKineJoinProfiles(t *testing.T) {
 			}
 			conf := profileScript(t, doc, "/etc/rancher/k3s/config.yaml")
 			unit := unitText(doc, "infestation-kine.service")
+			var cfg nodebootstrap.Config
+			if err := json.Unmarshal([]byte(profileScript(t, doc, "/etc/infestation/bootstrap.json")), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.KineMux != (tc.optIn && !tc.worker) || cfg.KineMux != strings.Contains(unit, "mux://") {
+				t.Fatal("bootstrap mux setting and rendered Kine endpoint disagree")
+			}
 			if !tc.optIn || tc.worker {
 				wantSQL := !tc.worker
 				if unit != "" || strings.Contains(conf, kineSocket) || strings.Contains(conf, "postgres://") != wantSQL {
@@ -51,7 +60,7 @@ func TestStandaloneKineJoinProfiles(t *testing.T) {
 			if !strings.Contains(conf, kineSocket) || strings.Contains(conf, "client.kine") || strings.Contains(conf, "datastore-cafile") {
 				t.Fatal("invalid K3s socket configuration")
 			}
-			for _, want := range []string{kineSocket, "postgres://kine@[2001:db8::1]:26257/kubernetes?sslmode=verify-full", "--cert-file /etc/cockroach/certs/client.kine.crt", "--metrics-bind-address 0", "RuntimeDirectoryMode=0700", "After=infestation-join.service", "Restart=always"} {
+			for _, want := range []string{kineSocket, "--endpoint mux://postgres://kine@[2001:db8::1]:26257/kubernetes_{database}?sslmode=verify-full&serial_normalization=sql_sequence", "--cert-file /etc/cockroach/certs/client.kine.crt", "--metrics-bind-address 0", "RuntimeDirectoryMode=0700", "After=infestation-join.service", "Restart=always"} {
 				if !strings.Contains(unit, want) {
 					t.Fatalf("Kine service missing %q", want)
 				}
@@ -60,7 +69,7 @@ func TestStandaloneKineJoinProfiles(t *testing.T) {
 				t.Fatal("incorrect Kine startup ordering")
 			}
 			build := profileScript(t, doc, "/opt/infestation/build-kine")
-			for _, want := range []string{"https://github.com/k3s-io/kine.git " + b.KineCommit, "sha256sum -c --status kine-build.sha256", "-o /out/kine .", DefaultHelperBuilderImage} {
+			for _, want := range []string{"https://github.com/paulgmiller/kine.git " + b.KineCommit, "sha256sum -c --status kine-build.sha256", "-o /out/kine .", DefaultHelperBuilderImage} {
 				if !strings.Contains(build, want) {
 					t.Fatalf("Kine build missing %q", want)
 				}

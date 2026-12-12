@@ -237,7 +237,7 @@ func TestSharedScaleSetProfileBuildsIdentityBeforeEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.MarshalIndent(doc, "", "  ")
-	if !strings.Contains(string(raw), "--endpoint postgres://kine@127.0.0.1:26257/kubernetes?sslmode=verify-full") {
+	if !strings.Contains(string(raw), "--endpoint mux://postgres://kine@127.0.0.1:26257/kubernetes_{database}?sslmode=verify-full") {
 		t.Fatal("shared founder profile must connect standalone Kine to the local CockroachDB service")
 	}
 	if len(raw)+1 > 65535 {

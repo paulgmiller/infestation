@@ -46,6 +46,8 @@ func TestKubeconfigWritesPrivateVerifiedTLSConfigWithoutPrintingCredentials(t *t
 	}
 	if err := Kubeconfig(context.Background(), Options{Name: "access", StateDir: root}, destination, false, &out); err == nil {
 		t.Fatal("existing credentials overwritten without --force")
+	} else if !strings.Contains(err.Error(), destination) || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("expected destination and --force in error, got %v", err)
 	}
 	after, _ := os.ReadFile(destination)
 	if !bytes.Equal(after, data) {

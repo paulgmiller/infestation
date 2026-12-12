@@ -84,11 +84,12 @@ when targeting a different tailnet. The enrollment key must belong to the target
 tailnet; its contents are not used to infer the domain.
 
 Pass `--standalone-kine` on each fresh API-server create or Proxmox export to
-build upstream Kine on the server. The CLI resolves `k3s-io/kine`'s `master`
-branch once per create or export and pins that commit in the generated profiles.
-K3s connects through a
-root-only Unix socket, and Kine connects to CockroachDB using the existing SQL
-client certificate. The first build needs network access. Reboots reuse the
+build Kine on the server. The generated profiles pin
+[`paulgmiller/kine` at `a2c72ac`](https://github.com/paulgmiller/kine/commit/a2c72ac68324cbf7c8577f24928428076133f479).
+K3s connects through a root-only Unix socket. Standalone Kine uses the mux
+driver with the database name template `kubernetes_{database}`. The initializer
+grants the Kine SQL role `CREATEDB` so it can create resource databases on first
+use with its existing client certificate. The first build needs network access. Reboots reuse the
 verified binary. The default uses K3s's embedded Kine. Workers skip the build.
 
 [Three local VMs](docs/isolated-vm-cluster.md) and the
