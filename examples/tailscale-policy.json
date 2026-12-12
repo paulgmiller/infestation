@@ -7,7 +7,8 @@
       "10.42.0.0/16": ["tag:roach"]
     },
     "services": {
-      "svc:k8s-api": ["tag:roach"]
+      "svc:k8s-api": ["tag:roach"],
+      "svc:roach-console": ["tag:roach"]
     }
   },
   "grants": [
@@ -19,6 +20,11 @@
     {
       "src": ["autogroup:member", "autogroup:tagged", "10.42.0.0/16"],
       "dst": ["svc:k8s-api"],
+      "ip": ["tcp:443"]
+    },
+    {
+      "src": ["autogroup:member", "autogroup:tagged"],
+      "dst": ["svc:roach-console"],
       "ip": ["tcp:443"]
     }
   ],

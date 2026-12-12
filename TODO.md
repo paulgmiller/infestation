@@ -198,13 +198,9 @@ provider boundary and current implementation.
   HTTPS, and merge Service host auto-approvals and client grants while preserving
   existing policy. Use a tailnet admin API credential on the workstation only.
   Verify setup and a repeat run on a new tailnet.
-- [ ] Make the CockroachDB DB Console viewable by anyone on the tailnet through
-  a stable private HTTPS endpoint, with browser-trusted TLS and no public ingress.
-  Define tailnet access policy so tailnet members can
-  inspect locality, node health, replication and network latency without receiving
-  SQL admin credentials. Keep CA signing keys and long-lived admin keys on the
-  workstation. Verify access from another member's device and endpoint behavior
-  when the serving node is unavailable. See
+- [ ] Verify CockroachDB DB Console access from another member's device, including
+  locality, node health, replication and network latency. Verify endpoint failover
+  when a serving node becomes unavailable. See
   [CockroachDB v26.2 DB Console](https://docs.cockroachlabs.com/docs/v26.2/ui-overview).
 
 ## Data safety and maintenance

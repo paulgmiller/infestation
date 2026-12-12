@@ -136,14 +136,16 @@ func TestPinnedSQLBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var dashboardSQLBlocked bool
+	dashboardGrants := map[string]bool{}
 	for _, row := range rows {
-		if len(row) == 3 && row[0] == "dashboard" && row[1] == "NOSQLLOGIN" {
-			dashboardSQLBlocked = true
+		if len(row) == 3 && row[0] == "dashboard" {
+			dashboardGrants[row[1]] = true
 		}
 	}
-	if !dashboardSQLBlocked {
-		t.Fatal("dashboard account is missing NOSQLLOGIN after bootstrap replay")
+	for _, privilege := range []string{"NOSQLLOGIN", "VIEWCLUSTERMETADATA"} {
+		if !dashboardGrants[privilege] {
+			t.Fatalf("dashboard account is missing %s after bootstrap replay", privilege)
+		}
 	}
 	for _, target := range []string{"RANGE default", "DATABASE system", "RANGE meta", "RANGE system", "RANGE liveness", "RANGE timeseries"} {
 		found := false

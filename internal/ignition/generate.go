@@ -229,6 +229,9 @@ func Render(c cluster.Config, n cluster.Node, state, token string, options ...Bo
 	if n.Database() {
 		unit := CockroachUnit(c, n)
 		doc.Systemd.Units = append(doc.Systemd.Units, types.Unit{Name: "cockroachdb.service", Enabled: ptr(true), Contents: &unit})
+		if c.Tailscale != nil {
+			roachConsoleProfile(&doc)
+		}
 		restart = "[Unit]\nAfter=cockroachdb.service\nWants=cockroachdb.service\n" + restart
 		dropin = "10-cockroach-dependency.conf"
 	}

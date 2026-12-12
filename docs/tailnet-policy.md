@@ -2,13 +2,15 @@
 
 Configure this once before distributing enrollment keys. The chosen boundary is
 that tailnet members and tagged devices can administer the cluster. One cluster
-uses the tailnet, `tag:roach`, pod range `10.42.0.0/16` and Service `svc:k8s-api`.
+uses the tailnet, `tag:roach`, pod range `10.42.0.0/16` and Services
+`svc:k8s-api` and `svc:roach-console`.
 
 ## One-time setup
 
 1. Enable [MagicDNS](https://tailscale.com/docs/features/magicdns) and note the
    tailnet suffix (for example `quoll-duck.ts.net`) for `--tailnet-domain`.
-2. In the Tailscale Services console, define **k8s-api** with endpoint **tcp:443**.
+2. In the Tailscale Services console, define **k8s-api** and **roach-console**,
+   each with endpoint **tcp:443**. Enable tailnet HTTPS certificates for the console.
    Service tags are optional because the example grants access by Service name.
    Infestation configures server advertisements; the enrollment key does not
    create the Service. See [Tailscale Services](https://tailscale.com/docs/features/tailscale-services).
@@ -47,13 +49,14 @@ The node helper expects `tag:roach` during peer discovery/enrollment.
 ```json
 "autoApprovers": {
   "routes": {"10.42.0.0/16": ["tag:roach"]},
-  "services": {"svc:k8s-api": ["tag:roach"]}
+  "services": {"svc:k8s-api": ["tag:roach"], "svc:roach-console": ["tag:roach"]}
 }
 ```
 
 The route rule covers per-node pod subnets inside the `/16`; K3s assigns those
 subnets. The Service rule lets tagged API hosts join the existing API Service
-without individual host approval. Agents do not advertise that Service.
+without individual host approval. Database hosts, including database workers,
+advertise `svc:roach-console` when their loopback console is ready.
 Approval and traffic access are separate: these rules alone do not allow a
 client to connect. See [route auto-approvers](https://tailscale.com/docs/reference/syntax/policy-file#auto-approvers)
 and [Service auto-approval](https://tailscale.com/docs/features/tailscale-services#set-up-automatic-approval).
@@ -63,7 +66,7 @@ and [Service auto-approval](https://tailscale.com/docs/features/tailscale-servic
 The example allows members, tagged machines and routed pod sources to reach the
 cluster nodes and pod CIDR. This intentionally covers all protocols/ports within
 that cluster scope, matching the administrator boundary. A second grant permits
-TCP 443 to `svc:k8s-api`. It does not grant access to unrelated destinations.
+TCP 443 to `svc:k8s-api`. Members and tagged devices can reach the console on TCP 443.
 If existing ACLs already allow those flows, additional equivalent grants may be
 redundant. Grants and existing ACLs can coexist.
 [Tailscale grants](https://tailscale.com/docs/reference/syntax/grants).
@@ -82,6 +85,7 @@ pod-to-node traffic as well as ordinary host traffic.
 | Node TCP 26257 | CockroachDB peer and SQL traffic |
 | Pod CIDR, all protocols | Cross-node pod traffic and direct pod access |
 | `svc:k8s-api`, TCP 443 | Shared private Kubernetes API endpoint |
+| `svc:roach-console`, TCP 443 | Browser HTTPS for the CockroachDB console |
 
 The example is deliberately broader than a minimum-port list. It does not grant
 SSH login merely by allowing TCP 22, and it does not make kube-proxy Service IPs

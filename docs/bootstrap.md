@@ -130,9 +130,13 @@ for the manually recovered cluster and remaining live verification.
 ## Temporary SQL credential
 
 New clusters get a DB Console account named `dashboard` with the shared
-password `roachking`. The account has `NOSQLLOGIN` and can view basic cluster
-health, node status, and metrics. Reach the node's loopback Console through a
-Tailscale SSH local forward to port 8080.
+password `roachking`. The account has `VIEWCLUSTERMETADATA` for cluster metadata
+in the console and `NOSQLLOGIN` to block direct SQL login. Open `https://roach-console.<tailnet-domain>/`.
+Tailnet database hosts advertise the Service while their local CockroachDB readiness
+check succeeds. Tailscale terminates browser HTTPS and proxies to the console on
+guest loopback port 8080. The readiness check verifies the backend certificate
+with the cluster CA. The loopback proxy uses encrypted HTTPS with backend
+certificate verification disabled. [Tailnet setup](tailnet-policy.md)
 
 Initial SQL setup installs the shared prototype test license embedded in
 `internal/bootstrap/bootstrap.sql` before creating Kine access. This default is

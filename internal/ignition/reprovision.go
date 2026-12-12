@@ -155,6 +155,11 @@ func reprovision(previous []byte, goMemory, sqlMemory string, release *Release) 
 		units = append(units, unit)
 	}
 	doc.Systemd.Units = units
+	if release != nil {
+		doc.Storage.Files = slices.DeleteFunc(doc.Storage.Files, func(f types.File) bool { return f.Path == roachConsolePath })
+		doc.Systemd.Units = slices.DeleteFunc(doc.Systemd.Units, func(u types.Unit) bool { return u.Name == roachConsoleUnitName })
+		roachConsoleProfile(&doc)
+	}
 	found, foundTailscale := false, false
 	for i := range doc.Systemd.Units {
 		unit := &doc.Systemd.Units[i]
